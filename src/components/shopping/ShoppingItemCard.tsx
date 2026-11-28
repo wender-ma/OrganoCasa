@@ -72,22 +72,22 @@ export const ShoppingItemCard: React.FC<ShoppingItemCardProps> = ({
   return (
     <>
       <div
-        className={`grid grid-cols-1 w-full transition-all duration-300 ease-in-out ${
+        className={`grid grid-cols-1 w-full transition-[grid-template-rows,opacity,transform] duration-300 ease-in-out ${
           isRemoving
             ? 'grid-rows-[0fr] opacity-0 -translate-x-6 scale-95 pointer-events-none'
-            : 'grid-rows-[1fr] opacity-100 translate-x-0 scale-100'
+            : 'grid-rows-[1fr]'
         }`}
       >
         <div className={`min-w-0 w-full ${isRemoving ? 'overflow-hidden' : 'overflow-visible'}`}>
           <div
-            className={`group relative flex flex-col w-full min-w-0 p-3 rounded-2xl border transition-all ease-out gap-2.5 ${
+            className={`group relative flex flex-col w-full min-w-0 p-3 rounded-2xl border gap-2.5 ${
               isRemoving
-                ? 'bg-rose-50/90 dark:bg-rose-950/60 border-rose-300 dark:border-rose-700/80 shadow-none duration-300'
+                ? 'bg-rose-50/90 dark:bg-rose-950/60 border-rose-300 dark:border-rose-700/80 shadow-none transition-colors duration-200'
                 : isCompleting
-                ? 'bg-emerald-50/90 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-600/80 shadow-md scale-[0.98] opacity-85 translate-x-1 duration-500'
+                ? 'bg-emerald-50/90 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-600/80 shadow-md scale-[0.98] opacity-85 translate-x-1 transition-[background-color,border-color,opacity,transform] duration-500 ease-out'
                 : item.isChecked
-                ? 'bg-slate-100/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800/70 opacity-75 duration-500'
-                : 'bg-white dark:bg-slate-850 border-slate-200/80 dark:border-slate-750 shadow-xs hover:shadow-md hover:border-emerald-300 dark:hover:border-emerald-700/60 duration-500'
+                ? 'bg-slate-100/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800/70 opacity-75 transition-colors duration-200'
+                : 'bg-white dark:bg-slate-850 border-slate-200/80 dark:border-slate-750 shadow-xs hover:shadow-md hover:border-emerald-300 dark:hover:border-emerald-700/60 transition-colors duration-200'
             }`}
           >
         {/* Main Row */}

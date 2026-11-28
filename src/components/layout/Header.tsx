@@ -152,9 +152,9 @@ export const Header: React.FC<HeaderProps> = ({
     return () => window.removeEventListener('popstate', checkModel);
   }, []);
 
-  // Modelos 6, 11 e 12: Auto-Hide estilo Instagram (Colapso real de layout, zero barra branca)
+  // Modelos 6 e 11: Auto-Hide (M12 mantém o cabeçalho fixo e compacto para não travar o scroll no iOS)
   useEffect(() => {
-    if (headerModel !== 6 && headerModel !== 11 && headerModel !== 12) {
+    if (headerModel !== 6 && headerModel !== 11) {
       setIsHeaderHidden(false);
       return;
     }
@@ -1213,9 +1213,7 @@ export const Header: React.FC<HeaderProps> = ({
           - Mantém o degradê esmeralda do M5 e o Auto-Hide suave do M6.
           ======================================================== */}
       {headerModel === 12 && (
-        <header className={`relative z-40 flex-none bg-gradient-to-r from-emerald-700 via-emerald-750 to-teal-800 dark:from-emerald-900 dark:via-emerald-950 dark:to-teal-950 text-white border-b border-emerald-600/50 dark:border-emerald-800/80 px-3.5 pt-1.5 pb-2 header-safe shadow-xs transition-all duration-300 ease-out ${
-          isHeaderHidden ? '-mt-28 opacity-0 pointer-events-none overflow-hidden' : 'mt-0 opacity-100'
-        }`}>
+        <header className="relative z-40 flex-none bg-gradient-to-r from-emerald-700 via-emerald-750 to-teal-800 dark:from-emerald-900 dark:via-emerald-950 dark:to-teal-950 text-white border-b border-emerald-600/50 dark:border-emerald-800/80 px-3.5 pt-1.5 pb-2 header-safe shadow-xs">
           <div className="max-w-2xl mx-auto flex items-center justify-between">
             {/* Apenas a marca — lista ativa fica dentro do dropdown */}
             <div className="relative">

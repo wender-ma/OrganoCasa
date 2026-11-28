@@ -39,6 +39,11 @@
     height: 100vh;
     height: 100dvh;
   }
+  /* Scroll nativo fluido para iOS Safari / PWA sem travar inércia ou bloquear pills horizontais */
+  .scroll-container-ios {
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
+  }
   .modal-safe-top {
     padding-top: calc(env(safe-area-inset-top, 0px) + 1rem);
   }
