@@ -61,12 +61,14 @@ export function useReceipts() {
     const matchedListIds = new Set<string>();
     const matchedReceiptIndexes = new Set<number>();
 
-    // 1. Find matches for each receipt item
+    const pendingListItems = listItems.filter((l) => !l.isChecked);
+
+    // 1. Find matches for each receipt item against pending list items
     receiptItems.forEach((rItem, rIndex) => {
       let bestMatch: ShoppingListItem | null = null;
       let highestScore = 0;
 
-      listItems.forEach((lItem) => {
+      pendingListItems.forEach((lItem) => {
         if (matchedListIds.has(lItem.id)) return;
 
         // Exact barcode match
@@ -87,27 +89,74 @@ export function useReceipts() {
       });
 
       if (bestMatch && highestScore >= 0.35) {
-        matchedListIds.add((bestMatch as ShoppingListItem).id);
+        const matchedListItem = bestMatch as ShoppingListItem;
+        matchedListIds.add(matchedListItem.id);
         matchedReceiptIndexes.add(rIndex);
 
-        const matchedProduct = products.find((p) => p.id === (bestMatch as ShoppingListItem).productId);
+        const matchedProduct = products.find((p) => p.id === matchedListItem.productId);
+        const existingExtraProd =
+          matchedProduct ||
+          (rItem.barcode ? products.find((p) => p.barcode === rItem.barcode) : undefined) ||
+          products.find((p) => calculateSimilarity(p.name, rItem.name) > 0.6);
+
+        const unboughtSnapshot = {
+          id: `rec-unbought-${matchedListItem.id}`,
+          status: 'unbought' as const,
+          name: matchedListItem.name,
+          category: matchedListItem.category,
+          brand: matchedListItem.brand,
+          alternativeBrands: matchedListItem.alternativeBrands,
+          imageUrl: matchedListItem.imageUrl,
+          quantity: matchedListItem.quantity,
+          unit: matchedListItem.unit,
+          lastPrice: matchedListItem.lastPrice,
+          averagePrice: matchedListItem.averagePrice,
+          listItemId: matchedListItem.id,
+          productId: matchedListItem.productId,
+          selectedAction: 'keep_in_list' as const
+        };
+
+        const unplannedSnapshot = {
+          id: `rec-extra-${rIndex}`,
+          status: 'unplanned' as const,
+          name: rItem.name,
+          barcode: rItem.barcode || existingExtraProd?.barcode,
+          brand: existingExtraProd?.brand || rItem.brand,
+          category: existingExtraProd
+            ? existingExtraProd.category
+            : rItem.category || guessCategoryFromName(rItem.name),
+          imageUrl: existingExtraProd?.imageUrl || rItem.imageUrl,
+          quantity: rItem.quantity,
+          unit: rItem.unit || existingExtraProd?.unit || 'un',
+          unitPrice: rItem.unitPrice,
+          totalPrice: rItem.totalPrice,
+          lastPrice: existingExtraProd?.lastPrice,
+          averagePrice: existingExtraProd?.averagePrice,
+          productId: existingExtraProd?.id,
+          selectedAction: 'add_to_catalog' as const
+        };
 
         reconciliationList.push({
           id: `rec-match-${rIndex}`,
           status: 'matched',
-          name: (bestMatch as ShoppingListItem).name,
+          name: matchedListItem.name,
+          receiptName: rItem.name,
           barcode: rItem.barcode || matchedProduct?.barcode,
-          brand: (bestMatch as ShoppingListItem).brand || rItem.brand || matchedProduct?.brand,
-          category: (bestMatch as ShoppingListItem).category,
-          imageUrl: (bestMatch as ShoppingListItem).imageUrl || rItem.imageUrl || matchedProduct?.imageUrl,
+          brand: matchedListItem.brand || rItem.brand || matchedProduct?.brand,
+          category: matchedListItem.category,
+          imageUrl: matchedListItem.imageUrl || rItem.imageUrl || matchedProduct?.imageUrl,
           quantity: rItem.quantity,
-          unit: rItem.unit || (bestMatch as ShoppingListItem).unit,
+          unit: rItem.unit || matchedListItem.unit,
           unitPrice: rItem.unitPrice,
           totalPrice: rItem.totalPrice,
-          lastPrice: (bestMatch as ShoppingListItem).lastPrice,
-          averagePrice: (bestMatch as ShoppingListItem).averagePrice,
-          listItemId: (bestMatch as ShoppingListItem).id,
-          productId: (bestMatch as ShoppingListItem).productId || matchedProduct?.id
+          lastPrice: matchedListItem.lastPrice,
+          averagePrice: matchedListItem.averagePrice,
+          listItemId: matchedListItem.id,
+          productId: matchedListItem.productId || matchedProduct?.id,
+          linkOrigin: {
+            unboughtSnapshot,
+            unplannedSnapshot
+          }
         });
       }
     });
@@ -224,7 +273,7 @@ export function useReceipts() {
 
     const finalReceiptItems: ReceiptItem[] = confirmedItems.map((it, idx) => ({
       id: `rc-item-${idx}-${Date.now()}`,
-      name: it.name,
+      name: it.receiptName || it.name,
       barcode: it.barcode,
       brand: it.brand,
       category: it.category,
@@ -296,10 +345,68 @@ export function useReceipts() {
     await pushSingleReceipt(receiptRecord).catch(console.warn);
     publishReceiptToCommunity(receiptRecord, itemsToSave).catch(console.warn);
 
+    async function ensureCatalogProductForItem(item: ReconciliationItem): Promise<string> {
+      let prodId = item.productId;
+      if (!prodId) {
+        const allProds = await db.products.toArray();
+        const foundExisting =
+          (item.barcode ? allProds.find((p) => p.barcode === item.barcode) : undefined) ||
+          allProds.find((p) => calculateSimilarity(p.name, item.name) > 0.75);
+        if (foundExisting) {
+          prodId = foundExisting.id;
+        }
+      }
+
+      if (!prodId) {
+        prodId = `prod-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+        const now = new Date().toISOString();
+        const newProduct: Product = {
+          id: prodId,
+          name: item.name,
+          category: item.category,
+          brand: item.brand,
+          barcode: item.barcode,
+          imageUrl: item.imageUrl,
+          unit: (item.unit as any) || 'un',
+          averagePrice: item.unitPrice || 0,
+          lastPrice: item.unitPrice || 0,
+          lastPriceDate: purchaseDate,
+          lastStore: receiptData.storeName,
+          purchaseCount: item.unitPrice ? 1 : 0,
+          createdAt: now,
+          updatedAt: now
+        };
+        await db.products.add(newProduct);
+        await pushSingleProduct(newProduct).catch(console.warn);
+        return prodId;
+      }
+
+      if (item.barcode || item.imageUrl || item.brand) {
+        const existingProd = await db.products.get(prodId);
+        if (existingProd) {
+          const prodUpdates: Partial<Product> = {};
+          if (item.barcode && !existingProd.barcode) prodUpdates.barcode = item.barcode;
+          if (item.imageUrl && !existingProd.imageUrl) prodUpdates.imageUrl = item.imageUrl;
+          if (item.brand && !existingProd.brand) prodUpdates.brand = item.brand;
+          if (Object.keys(prodUpdates).length > 0) {
+            prodUpdates.updatedAt = new Date().toISOString();
+            await db.products.update(prodId, prodUpdates);
+            const updatedProd = await db.products.get(prodId);
+            if (updatedProd) await pushSingleProduct(updatedProd).catch(console.warn);
+          }
+        }
+      }
+
+      return prodId;
+    }
+
     // 3. Process each item in reconciliation
     for (const item of reconciliationItems) {
       // Matched item
       if (item.status === 'matched') {
+        const matchedProdId =
+          item.productId || item.unitPrice ? await ensureCatalogProductForItem(item) : undefined;
+
         if (!priceOnlyMode && item.listItemId) {
           const updatedAt = new Date().toISOString();
           await db.shoppingListItems.update(item.listItemId, {
@@ -308,6 +415,7 @@ export function useReceipts() {
             quantity: item.quantity,
             lastPrice: item.unitPrice || item.lastPrice,
             averagePrice: item.unitPrice || item.averagePrice,
+            ...(matchedProdId ? { productId: matchedProdId } : {}),
             ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
             ...(item.brand ? { brand: item.brand } : {}),
             updatedAt
@@ -318,24 +426,10 @@ export function useReceipts() {
           }
         }
 
-        if (item.productId && (item.barcode || item.imageUrl || item.brand)) {
-          const existingProd = await db.products.get(item.productId);
-          if (existingProd) {
-            const prodUpdates: Partial<Product> = {};
-            if (item.barcode && !existingProd.barcode) prodUpdates.barcode = item.barcode;
-            if (item.imageUrl && !existingProd.imageUrl) prodUpdates.imageUrl = item.imageUrl;
-            if (item.brand && !existingProd.brand) prodUpdates.brand = item.brand;
-            if (Object.keys(prodUpdates).length > 0) {
-              prodUpdates.updatedAt = new Date().toISOString();
-              await db.products.update(item.productId, prodUpdates);
-            }
-          }
-        }
-
         // Record purchase price using targetReceiptId (prevents orphaned price records on re-import)
-        if (item.productId && item.unitPrice) {
+        if (matchedProdId && item.unitPrice) {
           await addOrUpdatePriceHistory(
-            item.productId,
+            matchedProdId,
             item.unitPrice,
             item.quantity,
             item.unit,
@@ -348,43 +442,7 @@ export function useReceipts() {
 
       // Unplanned / Extra item added by user or found on receipt
       if (item.status === 'unplanned' && item.selectedAction !== 'ignore') {
-        let prodId = item.productId;
-        if (!prodId) {
-          prodId = `prod-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-          const now = new Date().toISOString();
-          const newProduct: Product = {
-            id: prodId,
-            name: item.name,
-            category: item.category,
-            brand: item.brand,
-            barcode: item.barcode,
-            imageUrl: item.imageUrl,
-            unit: (item.unit as any) || 'un',
-            averagePrice: item.unitPrice || 0,
-            lastPrice: item.unitPrice || 0,
-            lastPriceDate: purchaseDate,
-            lastStore: receiptData.storeName,
-            purchaseCount: item.unitPrice ? 1 : 0,
-            createdAt: now,
-            updatedAt: now
-          };
-          await db.products.add(newProduct);
-          await pushSingleProduct(newProduct).catch(console.warn);
-        } else if (item.barcode || item.imageUrl || item.brand) {
-          const existingProd = await db.products.get(prodId);
-          if (existingProd) {
-            const prodUpdates: Partial<Product> = {};
-            if (item.barcode && !existingProd.barcode) prodUpdates.barcode = item.barcode;
-            if (item.imageUrl && !existingProd.imageUrl) prodUpdates.imageUrl = item.imageUrl;
-            if (item.brand && !existingProd.brand) prodUpdates.brand = item.brand;
-            if (Object.keys(prodUpdates).length > 0) {
-              prodUpdates.updatedAt = new Date().toISOString();
-              await db.products.update(prodId, prodUpdates);
-              const updatedProd = await db.products.get(prodId);
-              if (updatedProd) await pushSingleProduct(updatedProd).catch(console.warn);
-            }
-          }
-        }
+        const prodId = await ensureCatalogProductForItem(item);
 
         if (!priceOnlyMode) {
           // Avoid duplicating checked shopping list items when re-importing the same receipt

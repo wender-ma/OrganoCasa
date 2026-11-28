@@ -19,11 +19,15 @@ import {
   Camera,
   Check,
   Loader2,
-  Tag
+  Tag,
+  Link2,
+  Unlink2,
+  Search
 } from 'lucide-react';
 import { ReconciliationItem, ProductCategory, ProductUnit, ShoppingListItem } from '../../types';
 import { ParsedReceiptData, guessCategoryFromName, parseReceiptTextHeuristics } from '../../services/receiptParser';
 import { extractReceiptFromMultipleImages } from '../../services/aiReceiptExtractor';
+import { linkListAndReceiptItems, unlinkReconciliationItem } from '../../utils/reconciliationMatcher';
 import { PostPurchaseAlertModal } from '../shopping/PostPurchaseAlertModal';
 import { sendLocalNotification } from '../../services/notifications';
 import { useReminders } from '../../hooks/useReminders';
@@ -70,6 +74,13 @@ export const ReconciliationModal: React.FC<ReconciliationModalProps> = ({
   const [showPostAlert, setShowPostAlert] = useState(false);
   const [unboughtForAlert, setUnboughtForAlert] = useState<ReconciliationItem[]>([]);
 
+  // Manual Link Modal (Connect unbought list item <-> receipt item)
+  const [linkingTarget, setLinkingTarget] = useState<{
+    mode: 'from_unbought' | 'from_unplanned';
+    item: ReconciliationItem;
+  } | null>(null);
+  const [linkSearchQuery, setLinkSearchQuery] = useState('');
+
   // Item Add / Edit Modal state
   const [itemToEdit, setItemToEdit] = useState<ReconciliationItem | null>(null);
   const [isNewItemModalOpen, setIsNewItemModalOpen] = useState(false);
@@ -99,6 +110,8 @@ export const ReconciliationModal: React.FC<ReconciliationModalProps> = ({
       setItems(initialItems);
       setOverrideTotalAmount(null);
       setPriceOnlyMode(Boolean(receiptData?.excludeFromStats));
+      setLinkingTarget(null);
+      setLinkSearchQuery('');
     }
   }, [isOpen, receiptData?.accessKey, receiptData?.purchaseDate]);
 
@@ -547,18 +560,40 @@ export const ReconciliationModal: React.FC<ReconciliationModalProps> = ({
                       className="flex items-center justify-between p-2.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900/60 rounded-xl text-xs group"
                     >
                       <div className="min-w-0 flex-1 pr-2">
-                        <strong className="text-slate-800 dark:text-slate-200 block truncate">
-                          {item.name}
-                        </strong>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <strong className="text-slate-800 dark:text-slate-200 block truncate">
+                            {item.name}
+                          </strong>
+                          {item.manuallyLinked && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 shrink-0">
+                              Vinculado
+                            </span>
+                          )}
+                        </div>
+                        {item.receiptName &&
+                          item.receiptName.trim().toUpperCase() !== item.name.trim().toUpperCase() && (
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">
+                              Na nota: {item.receiptName}
+                            </span>
+                          )}
                         <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
                           {item.quantity} {item.unit} • Pago: R$ {(item.unitPrice || item.lastPrice || 0).toFixed(2)}
                         </span>
                       </div>
 
-                      <div className="flex items-center space-x-2 shrink-0">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                      <div className="flex items-center space-x-1.5 shrink-0">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white mr-0.5">
                           R$ {(item.totalPrice || (item.unitPrice || 0) * (item.quantity || 1)).toFixed(2)}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => setItems((prev) => unlinkReconciliationItem(prev, item.id))}
+                          className="p-1 text-slate-400 hover:text-amber-600 rounded-lg transition-colors"
+                          title="Desvincular item da nota e da lista"
+                          aria-label="Desvincular item"
+                        >
+                          <Unlink2 className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleOpenEdit(item)}
@@ -591,7 +626,7 @@ export const ReconciliationModal: React.FC<ReconciliationModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                Você planejou comprar mas não constam no cupom fiscal.
+                Você planejou comprar mas não constam automaticamente no cupom. Caso tenha comprado com outro nome, toque em <strong>Vincular à nota</strong>.
               </p>
 
               <div className="space-y-1.5 pt-1">
@@ -603,15 +638,31 @@ export const ReconciliationModal: React.FC<ReconciliationModalProps> = ({
                   unboughtItems.map((item) => (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between p-2.5 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 rounded-xl text-xs"
+                      className="flex items-center justify-between gap-2 p-2.5 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 rounded-xl text-xs"
                     >
-                      <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
-                        {item.name} ({item.quantity} {item.unit})
-                      </span>
-                      <div className="flex items-center space-x-2">
-                        <span className="text-[11px] text-amber-700 dark:text-amber-400 font-bold">
-                          Não encontrado
+                      <div className="min-w-0 flex-1">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200 block truncate">
+                          {item.name} ({item.quantity} {item.unit})
                         </span>
+                        <span className="text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
+                          Não vinculado
+                        </span>
+                      </div>
+                      <div className="flex items-center space-x-1.5 shrink-0">
+                        {unplannedItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLinkingTarget({ mode: 'from_unbought', item });
+                              setLinkSearchQuery('');
+                            }}
+                            className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold flex items-center space-x-1 transition-colors shadow-2xs"
+                            title="Conectar este item da lista a um item da nota fiscal"
+                          >
+                            <Link2 className="w-3 h-3" />
+                            <span>Vincular à nota</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleRemoveItem(item.id)}
@@ -638,7 +689,7 @@ export const ReconciliationModal: React.FC<ReconciliationModalProps> = ({
                 </div>
               </div>
               <p className="text-xs text-slate-500">
-                Itens na nota fiscal que você não havia planejado. Você pode editar, incluir no catálogo ou remover:
+                Itens na nota fiscal que não bateram com sua lista. Você pode vinculá-los a um item pendente da lista, editar ou incluir no catálogo:
               </p>
 
               <div className="space-y-1.5 pt-1">
@@ -667,10 +718,24 @@ export const ReconciliationModal: React.FC<ReconciliationModalProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center space-x-2 shrink-0">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                      <div className="flex items-center space-x-1.5 shrink-0">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white mr-0.5">
                           R$ {(item.totalPrice || (item.unitPrice || 0) * (item.quantity || 1)).toFixed(2)}
                         </span>
+                        {unboughtItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLinkingTarget({ mode: 'from_unplanned', item });
+                              setLinkSearchQuery('');
+                            }}
+                            className="px-2 py-1 bg-indigo-100 dark:bg-indigo-900/60 hover:bg-indigo-200 dark:hover:bg-indigo-800/70 text-indigo-700 dark:text-indigo-300 rounded-lg text-[10px] font-bold flex items-center space-x-1 transition-colors"
+                            title="Conectar este item da nota a um item da sua lista"
+                          >
+                            <Link2 className="w-3 h-3" />
+                            <span className="hidden sm:inline">Vincular</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleOpenEdit(item)}
@@ -853,6 +918,125 @@ export const ReconciliationModal: React.FC<ReconciliationModalProps> = ({
           </div>
         </div>
       )}
+
+      {/* Manual Item-to-Receipt Link Picker Modal */}
+      {linkingTarget && (() => {
+        const isFromUnbought = linkingTarget.mode === 'from_unbought';
+        const candidates = isFromUnbought ? unplannedItems : unboughtItems;
+        const normalizedQuery = linkSearchQuery
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .trim();
+
+        const filteredCandidates = candidates.filter((cand) => {
+          if (!normalizedQuery) return true;
+          const normalizedName = cand.name
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase();
+          return normalizedName.includes(normalizedQuery);
+        });
+
+        return (
+          <div
+            onClick={() => setLinkingTarget(null)}
+            className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-md w-full max-h-[85vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 animate-in slide-in-from-bottom duration-150"
+            >
+              <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wide">
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>
+                      {isFromUnbought
+                        ? 'Conectar item da lista à nota'
+                        : 'Conectar item da nota à lista'}
+                    </span>
+                  </div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate mt-1">
+                    {linkingTarget.item.name}
+                    {!isFromUnbought && linkingTarget.item.unitPrice
+                      ? ` • R$ ${linkingTarget.item.unitPrice.toFixed(2)}`
+                      : ` • ${linkingTarget.item.quantity} ${linkingTarget.item.unit}`}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setLinkingTarget(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3 border-b border-slate-100 dark:border-slate-800">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={linkSearchQuery}
+                    onChange={(e) => setLinkSearchQuery(e.target.value)}
+                    placeholder={
+                      isFromUnbought
+                        ? 'Buscar item na nota fiscal...'
+                        : 'Buscar item na sua lista...'
+                    }
+                    autoFocus
+                    className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3 overflow-y-auto flex-1 space-y-1.5">
+                {filteredCandidates.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-8">
+                    {isFromUnbought
+                      ? 'Nenhum item correspondente na nota fiscal.'
+                      : 'Nenhum item pendente correspondente na lista.'}
+                  </p>
+                ) : (
+                  filteredCandidates.map((cand) => (
+                    <button
+                      key={cand.id}
+                      type="button"
+                      onClick={() => {
+                        setItems((prev) =>
+                          linkListAndReceiptItems(
+                            prev,
+                            isFromUnbought ? linkingTarget.item.id : cand.id,
+                            isFromUnbought ? cand.id : linkingTarget.item.id
+                          )
+                        );
+                        setLinkingTarget(null);
+                        setLinkSearchQuery('');
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 border border-slate-200/80 dark:border-slate-700/70 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <strong className="text-slate-900 dark:text-white block truncate">
+                          {cand.name}
+                        </strong>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {cand.quantity} {cand.unit}
+                          {cand.unitPrice ? ` • R$ ${cand.unitPrice.toFixed(2)}` : ` • ${cand.category}`}
+                        </span>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold shrink-0">
+                        Conectar
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Hidden File Input for Paper Receipt Photo or PDF */}
       <input

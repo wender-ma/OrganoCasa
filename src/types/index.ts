@@ -157,10 +157,16 @@ export interface CommunityPriceRecord {
 
 export type ReconciliationStatus = 'matched' | 'unplanned' | 'unbought';
 
+export interface ReconciliationLinkOrigin {
+  unboughtSnapshot: Omit<ReconciliationItem, 'linkOrigin'>;
+  unplannedSnapshot: Omit<ReconciliationItem, 'linkOrigin'>;
+}
+
 export interface ReconciliationItem {
   id: string;
   status: ReconciliationStatus;
   name: string;
+  receiptName?: string;
   barcode?: string;
   category: ProductCategory;
   brand?: string;
@@ -175,6 +181,8 @@ export interface ReconciliationItem {
   // Associated entities if matched
   listItemId?: string;
   productId?: string;
+  manuallyLinked?: boolean;
+  linkOrigin?: ReconciliationLinkOrigin;
   selectedAction?: 'keep_in_list' | 'remove_from_list' | 'add_to_catalog' | 'ignore';
 }
 
