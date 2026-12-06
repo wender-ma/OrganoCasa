@@ -7,6 +7,7 @@ interface MemberManagerModalProps {
   members: HouseholdMember[];
   onClose: () => void;
   onAddMember: (name: string, color: string, emoji: string) => Promise<any>;
+  onUpdateMember?: (id: string, changes: Partial<HouseholdMember>) => Promise<void>;
   onDeleteMember: (id: string) => Promise<void>;
 }
 
@@ -18,6 +19,7 @@ const PRESET_COLORS = [
   '#f59e0b', // amber
   '#ef4444', // red
   '#06b6d4', // cyan
+  '#6366f1', // indigo
 ];
 
 const PRESET_EMOJIS = ['👤', '👩', '👨', '👧', '👦', '👵', '👴', '🐶', '🐱', '⭐'];
@@ -27,6 +29,7 @@ export const MemberManagerModal: React.FC<MemberManagerModalProps> = ({
   members,
   onClose,
   onAddMember,
+  onUpdateMember,
   onDeleteMember
 }) => {
   const [name, setName] = useState('');
@@ -75,35 +78,66 @@ export const MemberManagerModal: React.FC<MemberManagerModalProps> = ({
               {members.map((member) => (
                 <div
                   key={member.id}
-                  className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"
+                  className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 space-y-2.5"
                 >
-                  <div className="flex items-center space-x-3">
-                    <div
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-lg shadow-2xs"
-                      style={{ backgroundColor: `${member.color}20`, borderColor: member.color }}
-                    >
-                      {member.avatarEmoji || '👤'}
-                    </div>
-                    <div>
-                      <span className="text-sm font-bold text-slate-900 dark:text-white block">
-                        {member.name}
-                      </span>
-                      {member.isDefault && (
-                        <span className="text-[10px] text-emerald-600 font-semibold">
-                          (Padrão / Principal)
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center space-x-3">
+                      <div
+                        className="w-9 h-9 rounded-xl flex items-center justify-center text-lg shadow-2xs border"
+                        style={{ backgroundColor: `${member.color}20`, borderColor: member.color }}
+                      >
+                        {member.avatarEmoji || '👤'}
+                      </div>
+                      <div>
+                        <span className="text-sm font-bold text-slate-900 dark:text-white block">
+                          {member.name}
                         </span>
-                      )}
+                        {member.isDefault && (
+                          <span className="text-[10px] text-emerald-600 font-semibold">
+                            (Padrão / Principal)
+                          </span>
+                        )}
+                      </div>
                     </div>
+
+                    {!member.isDefault && members.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteMember(member.id)}
+                        className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                        title="Excluir membro"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
 
-                  {!member.isDefault && members.length > 1 && (
-                    <button
-                      onClick={() => onDeleteMember(member.id)}
-                      className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                      title="Excluir membro"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                  {onUpdateMember && (
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Cor nas tarefas:
+                      </span>
+                      <div className="flex items-center space-x-1.5">
+                        {PRESET_COLORS.map((c) => {
+                          const isSelected = (member.color || '').toLowerCase() === c.toLowerCase();
+                          return (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => onUpdateMember(member.id, { color: c })}
+                              className={`w-5 h-5 rounded-full transition-transform ${
+                                isSelected
+                                  ? 'scale-120 ring-2 ring-offset-1 ring-slate-500 dark:ring-offset-slate-800'
+                                  : 'opacity-75 hover:opacity-100 hover:scale-110'
+                              }`}
+                              style={{ backgroundColor: c }}
+                              title={`Escolher cor ${c}`}
+                              aria-label={`Escolher cor para ${member.name}`}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
                 </div>
               ))}

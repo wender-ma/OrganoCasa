@@ -6,7 +6,9 @@ import {
   ShoppingListItem,
   HouseholdMember,
   Reminder,
-  Receipt
+  Receipt,
+  ChoreTask,
+  ChoreLog
 } from '../types';
 
 export class OrganoCasaDatabase extends Dexie {
@@ -17,6 +19,8 @@ export class OrganoCasaDatabase extends Dexie {
   householdMembers!: Table<HouseholdMember, string>;
   reminders!: Table<Reminder, string>;
   receipts!: Table<Receipt, string>;
+  choreTasks!: Table<ChoreTask, string>;
+  choreLogs!: Table<ChoreLog, string>;
 
   constructor() {
     super('OrganoCasaDB');
@@ -31,6 +35,10 @@ export class OrganoCasaDatabase extends Dexie {
     });
     this.version(3).stores({
       receipts: 'id, storeName, accessKey, purchaseDate, createdAt'
+    });
+    this.version(4).stores({
+      choreTasks: 'id, sortOrder, createdAt, updatedAt',
+      choreLogs: 'id, taskId, date, memberId, updatedAt'
     });
   }
 }

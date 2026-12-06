@@ -1,7 +1,7 @@
 import React from 'react';
-import { ShoppingCart, CheckSquare, Tag, ReceiptText } from 'lucide-react';
+import { ShoppingCart, CheckSquare, CalendarCheck2, Tag, ReceiptText } from 'lucide-react';
 
-export type NavTab = 'shopping' | 'reminders' | 'products' | 'receipts';
+export type NavTab = 'shopping' | 'reminders' | 'chores' | 'products' | 'receipts';
 
 interface BottomNavProps {
   activeTab: NavTab;
@@ -31,13 +31,18 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       badgeColor: 'bg-rose-500'
     },
     {
+      id: 'chores' as NavTab,
+      label: 'Tarefas',
+      icon: CalendarCheck2
+    },
+    {
       id: 'products' as NavTab,
-      label: 'Preços & Catálogo',
+      label: 'Preços',
       icon: Tag
     },
     {
       id: 'receipts' as NavTab,
-      label: 'Notas Fiscais',
+      label: 'Notas',
       icon: ReceiptText
     }
   ];

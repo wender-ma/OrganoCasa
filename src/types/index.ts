@@ -186,3 +186,24 @@ export interface ReconciliationItem {
   selectedAction?: 'keep_in_list' | 'remove_from_list' | 'add_to_catalog' | 'ignore';
 }
 
+export interface ChoreTask {
+  id: string;
+  name: string;
+  icon?: string;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChoreLog {
+  id: string; // deterministic `${taskId}__${date}`
+  taskId: string;
+  date: string; // YYYY-MM-DD
+  memberId: string;
+  memberName: string;
+  memberInitials: string;
+  memberColor: string;
+  completedAt: string;
+  updatedAt: string;
+}
+

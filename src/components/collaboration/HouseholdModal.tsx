@@ -925,6 +925,14 @@ CREATE POLICY "Leitura pública de preços comunitários" ON public.community_pr
 DROP POLICY IF EXISTS "Contribuição anônima de preços válidos" ON public.community_prices;
 CREATE POLICY "Contribuição anônima de preços válidos" ON public.community_prices FOR INSERT TO anon, authenticated WITH CHECK (unit_price > 0 AND unit_price < 50000 AND char_length(trim(product_name)) >= 2 AND char_length(trim(store_name)) >= 2);
 CREATE TABLE IF NOT EXISTS public.price_records (id TEXT PRIMARY KEY, household_id TEXT NOT NULL, product_id TEXT NOT NULL, receipt_id TEXT, price NUMERIC NOT NULL DEFAULT 0, quantity NUMERIC NOT NULL DEFAULT 1, unit TEXT NOT NULL DEFAULT 'un', store_name TEXT NOT NULL, date TIMESTAMPTZ DEFAULT NOW(), created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS public.chore_tasks (id TEXT PRIMARY KEY, household_id TEXT NOT NULL, name TEXT NOT NULL, icon TEXT DEFAULT '🧹', sort_order INT DEFAULT 0, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS public.chore_logs (id TEXT PRIMARY KEY, household_id TEXT NOT NULL, task_id TEXT NOT NULL, chore_date TEXT NOT NULL, member_id TEXT NOT NULL, member_name TEXT NOT NULL, member_initials TEXT NOT NULL, member_color TEXT NOT NULL DEFAULT '#10b981', completed_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW());
+ALTER TABLE public.chore_tasks ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Acesso a tarefas domesticas" ON public.chore_tasks;
+CREATE POLICY "Acesso a tarefas domesticas" ON public.chore_tasks FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+ALTER TABLE public.chore_logs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Acesso a registros de tarefas" ON public.chore_logs;
+CREATE POLICY "Acesso a registros de tarefas" ON public.chore_logs FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 ALTER TABLE public.households DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.household_members DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.shopping_lists DISABLE ROW LEVEL SECURITY;
@@ -933,7 +941,7 @@ ALTER TABLE public.products DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.reminders DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.receipts DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.price_records DISABLE ROW LEVEL SECURITY;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.shopping_lists, public.shopping_list_items, public.products, public.reminders, public.receipts, public.price_records, public.household_members;`;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.shopping_lists, public.shopping_list_items, public.products, public.reminders, public.receipts, public.price_records, public.household_members, public.chore_tasks, public.chore_logs;`;
                       navigator.clipboard.writeText(sqlScript);
                       showToast('Script SQL copiado! Cole no SQL Editor do Supabase.');
                     }}

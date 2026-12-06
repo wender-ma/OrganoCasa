@@ -161,6 +161,34 @@ CREATE INDEX IF NOT EXISTS idx_community_prices_norm_key ON public.community_pri
 CREATE INDEX IF NOT EXISTS idx_community_prices_city_state ON public.community_prices(store_state, store_city);
 CREATE INDEX IF NOT EXISTS idx_community_prices_observed_at ON public.community_prices(observed_at DESC);
 
+-- 11. TABELAS: TAREFAS DOMÉSTICAS (Semanal / Calendário Mensal)
+CREATE TABLE IF NOT EXISTS public.chore_tasks (
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES public.households(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  icon TEXT DEFAULT '🧹',
+  sort_order INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.chore_logs (
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES public.households(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL REFERENCES public.chore_tasks(id) ON DELETE CASCADE,
+  chore_date TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  member_name TEXT NOT NULL,
+  member_initials TEXT NOT NULL,
+  member_color TEXT NOT NULL DEFAULT '#10b981',
+  completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chore_tasks_household ON public.chore_tasks(household_id);
+CREATE INDEX IF NOT EXISTS idx_chore_logs_household_date ON public.chore_logs(household_id, chore_date);
+CREATE INDEX IF NOT EXISTS idx_chore_logs_task ON public.chore_logs(task_id);
+
 -- ==============================================================================
 -- ÍNDICES PARA ALTA PERFORMANCE
 -- ==============================================================================
@@ -186,6 +214,8 @@ ALTER TABLE public.shopping_list_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.reminders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.receipts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.community_prices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.chore_tasks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.chore_logs ENABLE ROW LEVEL SECURITY;
 
 -- POLÍTICAS
 CREATE POLICY "Permitir leitura e escrita para membros" ON public.households
@@ -223,6 +253,12 @@ CREATE POLICY "Contribuição anônima de preços válidos" ON public.community_
     AND char_length(trim(store_name)) >= 2
   );
 
+CREATE POLICY "Acesso a tarefas domesticas" ON public.chore_tasks
+  FOR ALL USING (true);
+
+CREATE POLICY "Acesso a registros de tarefas" ON public.chore_logs
+  FOR ALL USING (true);
+
 -- ==============================================================================
 -- HABILITAR REALTIME (TEMPO REAL VIA WEBSOCKETS)
 -- ==============================================================================
@@ -233,4 +269,6 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.reminders;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.household_members;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.receipts;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.price_records;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.chore_tasks;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.chore_logs;
 

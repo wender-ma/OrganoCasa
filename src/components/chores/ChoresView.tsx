@@ -1,0 +1,963 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  CalendarCheck2,
+  CalendarDays,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Eraser,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  Users,
+  X
+} from 'lucide-react';
+import { ChoreTask } from '../../types';
+import { useChores } from '../../hooks/useChores';
+import {
+  buildChoreLogId,
+  buildMonthCalendarWeeks,
+  formatMonthYearTitle,
+  formatShortDayMonth,
+  getMondayKeyOfDate,
+  getWeekDays,
+  parseDateKey,
+  ResolvedChoreMember,
+  shiftWeekStartKey,
+  WeekDayInfo
+} from '../../utils/choreCalendar';
+import { MemberManagerModal } from '../reminders/MemberManagerModal';
+
+const CHORE_EMOJI_OPTIONS = [
+  '🍽️',
+  '👕',
+  '🧹',
+  '🍳',
+  '🗑️',
+  '🧽',
+  '🚿',
+  '🛏️',
+  '🐾',
+  '🌿',
+  '🧺',
+  '🚗'
+];
+
+interface ActiveCellState {
+  task: ChoreTask;
+  day: WeekDayInfo;
+}
+
+export const ChoresView: React.FC = () => {
+  const {
+    tasks,
+    logs,
+    logsByCell,
+    logsByDate,
+    members,
+    resolvedMembers,
+    addTask,
+    updateTask,
+    deleteTask,
+    seedDefaultTasks,
+    assignChoreLog,
+    clearChoreLog,
+    addMember,
+    updateMember,
+    deleteMember
+  } = useChores();
+
+  const today = useMemo(() => new Date(), []);
+  const currentWeekStartKey = useMemo(() => getMondayKeyOfDate(today), [today]);
+
+  const [calendarYear, setCalendarYear] = useState(today.getFullYear());
+  const [calendarMonth, setCalendarMonth] = useState(today.getMonth());
+  const [selectedWeekStartKey, setSelectedWeekStartKey] = useState(currentWeekStartKey);
+  const [isCalendarExpanded, setIsCalendarExpanded] = useState(true);
+
+  const [activeCell, setActiveCell] = useState<ActiveCellState | null>(null);
+  const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
+
+  // Add / Edit Chore Task modal state
+  const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<ChoreTask | null>(null);
+  const [taskNameInput, setTaskNameInput] = useState('');
+  const [taskIconInput, setTaskIconInput] = useState('🧹');
+  const [confirmDeleteTask, setConfirmDeleteTask] = useState(false);
+
+  const weeklyTableRef = useRef<HTMLDivElement>(null);
+
+  const memberMap = useMemo(() => {
+    const map = new Map<string, ResolvedChoreMember>();
+    for (const m of resolvedMembers) {
+      map.set(m.id, m);
+    }
+    return map;
+  }, [resolvedMembers]);
+
+  const monthWeeks = useMemo(
+    () => buildMonthCalendarWeeks(calendarYear, calendarMonth, today),
+    [calendarYear, calendarMonth, today]
+  );
+
+  const selectedWeekDays = useMemo(
+    () => getWeekDays(selectedWeekStartKey, today),
+    [selectedWeekStartKey, today]
+  );
+
+  const selectedWeekRangeLabel = useMemo(() => {
+    if (selectedWeekDays.length < 7) return '';
+    return `${formatShortDayMonth(selectedWeekDays[0].dateKey)} a ${formatShortDayMonth(
+      selectedWeekDays[6].dateKey
+    )}`;
+  }, [selectedWeekDays]);
+
+  const selectedWeekDateSet = useMemo(
+    () => new Set(selectedWeekDays.map((d) => d.dateKey)),
+    [selectedWeekDays]
+  );
+
+  const activeTaskIds = useMemo(() => new Set(tasks.map((t) => t.id)), [tasks]);
+
+  // Weekly & monthly stats per member
+  const { weekTotalCount, weekMemberCounts, monthMemberCounts } = useMemo(() => {
+    const weekCounts = new Map<string, number>();
+    const monthCounts = new Map<string, number>();
+    let weekTotal = 0;
+
+    const monthPrefix = `${calendarYear}-${String(calendarMonth + 1).padStart(2, '0')}-`;
+
+    for (const log of logs) {
+      if (!activeTaskIds.has(log.taskId)) continue;
+
+      if (selectedWeekDateSet.has(log.date)) {
+        weekTotal += 1;
+        weekCounts.set(log.memberId, (weekCounts.get(log.memberId) || 0) + 1);
+      }
+      if (log.date.startsWith(monthPrefix)) {
+        monthCounts.set(log.memberId, (monthCounts.get(log.memberId) || 0) + 1);
+      }
+    }
+
+    return {
+      weekTotalCount: weekTotal,
+      weekMemberCounts: weekCounts,
+      monthMemberCounts: monthCounts
+    };
+  }, [logs, activeTaskIds, selectedWeekDateSet, calendarYear, calendarMonth]);
+
+  // Navigation handlers
+  const handlePrevMonth = () => {
+    if (calendarMonth === 0) {
+      setCalendarYear((y) => y - 1);
+      setCalendarMonth(11);
+    } else {
+      setCalendarMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (calendarMonth === 11) {
+      setCalendarYear((y) => y + 1);
+      setCalendarMonth(0);
+    } else {
+      setCalendarMonth((m) => m + 1);
+    }
+  };
+
+  const handleGoToToday = () => {
+    const now = new Date();
+    setCalendarYear(now.getFullYear());
+    setCalendarMonth(now.getMonth());
+    setSelectedWeekStartKey(getMondayKeyOfDate(now));
+  };
+
+  const handleSelectWeekFromCalendar = (weekStartKey: string) => {
+    setSelectedWeekStartKey(weekStartKey);
+    requestAnimationFrame(() => {
+      weeklyTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  };
+
+  const handleShiftSelectedWeek = (deltaWeeks: number) => {
+    const nextStartKey = shiftWeekStartKey(selectedWeekStartKey, deltaWeeks);
+    setSelectedWeekStartKey(nextStartKey);
+    // Keep monthly calendar synced to the Thursday (middle) of the selected week
+    const midWeekDate = parseDateKey(nextStartKey);
+    midWeekDate.setDate(midWeekDate.getDate() + 3);
+    setCalendarYear(midWeekDate.getFullYear());
+    setCalendarMonth(midWeekDate.getMonth());
+  };
+
+  // Task Modal handlers
+  const openCreateTaskModal = () => {
+    setEditingTask(null);
+    setTaskNameInput('');
+    setTaskIconInput('🧹');
+    setConfirmDeleteTask(false);
+    setIsTaskModalOpen(true);
+  };
+
+  const openEditTaskModal = (task: ChoreTask) => {
+    setEditingTask(task);
+    setTaskNameInput(task.name);
+    setTaskIconInput(task.icon || '🧹');
+    setConfirmDeleteTask(false);
+    setIsTaskModalOpen(true);
+  };
+
+  const handleSaveTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!taskNameInput.trim()) return;
+
+    if (editingTask) {
+      await updateTask(editingTask.id, {
+        name: taskNameInput.trim(),
+        icon: taskIconInput
+      });
+    } else {
+      await addTask(taskNameInput.trim(), taskIconInput);
+    }
+
+    setIsTaskModalOpen(false);
+    setEditingTask(null);
+    setTaskNameInput('');
+  };
+
+  const handleDeleteTask = async () => {
+    if (!editingTask) return;
+    if (!confirmDeleteTask) {
+      setConfirmDeleteTask(true);
+      return;
+    }
+    await deleteTask(editingTask.id);
+    setIsTaskModalOpen(false);
+    setEditingTask(null);
+    setConfirmDeleteTask(false);
+  };
+
+  // Cell assignment
+  const activeCellLog = activeCell
+    ? logsByCell.get(buildChoreLogId(activeCell.task.id, activeCell.day.dateKey))
+    : undefined;
+
+  const handleSelectMemberForCell = async (member: ResolvedChoreMember) => {
+    if (!activeCell) return;
+    if (activeCellLog && activeCellLog.memberId === member.id) {
+      await clearChoreLog(activeCell.task.id, activeCell.day.dateKey);
+    } else {
+      await assignChoreLog(activeCell.task.id, activeCell.day.dateKey, member);
+    }
+    setActiveCell(null);
+  };
+
+  const handleClearActiveCell = async () => {
+    if (!activeCell) return;
+    await clearChoreLog(activeCell.task.id, activeCell.day.dateKey);
+    setActiveCell(null);
+  };
+
+  const isViewingCurrentWeek = selectedWeekStartKey === currentWeekStartKey;
+
+  return (
+    <div className="space-y-4 pb-16 w-full min-w-0">
+      {/* Top Banner */}
+      <div className="bg-gradient-to-br from-emerald-600 via-teal-600 to-cyan-600 rounded-3xl p-4 sm:p-5 text-white shadow-lg">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center space-x-2">
+              <CalendarCheck2 className="w-5 h-5 text-emerald-100 shrink-0" />
+              <h2 className="text-lg font-extrabold tracking-tight truncate">
+                Tarefas Domésticas
+              </h2>
+            </div>
+            <p className="text-xs text-emerald-100/95 mt-0.5 leading-snug">
+              Toque em uma semana do calendário e marque quem fez cada tarefa.
+            </p>
+          </div>
+
+          <div className="flex items-center space-x-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsMemberModalOpen(true)}
+              className="px-2.5 py-1.5 bg-white/15 hover:bg-white/25 backdrop-blur-xs rounded-xl text-xs font-semibold flex items-center space-x-1 transition-colors"
+              title="Gerenciar pessoas e cores"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span className="hidden xs:inline">Membros</span>
+            </button>
+            <button
+              type="button"
+              onClick={openCreateTaskModal}
+              className="px-2.5 py-1.5 bg-white text-emerald-700 hover:bg-emerald-50 rounded-xl text-xs font-bold flex items-center space-x-1 shadow-xs transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tarefa</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Quick Weekly Summary Strip */}
+        <div className="mt-3 pt-3 border-t border-white/15 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs text-emerald-50 font-medium">
+            Semana <span className="font-bold text-white">{selectedWeekRangeLabel}</span>:{' '}
+            <span className="font-extrabold text-white">{weekTotalCount}</span>{' '}
+            {weekTotalCount === 1 ? 'feita' : 'feitas'}
+          </div>
+
+          {resolvedMembers.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {resolvedMembers.map((member) => {
+                const count = weekMemberCounts.get(member.id) || 0;
+                return (
+                  <div
+                    key={member.id}
+                    className="flex items-center space-x-1 bg-black/20 backdrop-blur-xs rounded-lg px-1.5 py-0.5"
+                    title={`${member.name}: ${count} na semana`}
+                  >
+                    <span
+                      className="w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-extrabold text-white shadow-2xs"
+                      style={{ backgroundColor: member.color }}
+                    >
+                      {member.initials}
+                    </span>
+                    <span className="text-[11px] font-bold text-white pr-0.5">{count}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Monthly Calendar Card (Phone-Calendar Style) */}
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+        {/* Calendar Header */}
+        <div className="px-3.5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-1">
+            <button
+              type="button"
+              onClick={handlePrevMonth}
+              className="p-1.5 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              aria-label="Mês anterior"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <div className="flex items-center space-x-1.5 px-1">
+              <CalendarDays className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white capitalize">
+                {formatMonthYearTitle(calendarYear, calendarMonth)}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={handleNextMonth}
+              className="p-1.5 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              aria-label="Próximo mês"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex items-center space-x-1.5">
+            {!isViewingCurrentWeek && (
+              <button
+                type="button"
+                onClick={handleGoToToday}
+                className="px-2.5 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
+              >
+                Hoje
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsCalendarExpanded((prev) => !prev)}
+              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              aria-label={isCalendarExpanded ? 'Recolher calendário' : 'Expandir calendário'}
+            >
+              {isCalendarExpanded ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Calendar Grid */}
+        {isCalendarExpanded && (
+          <div className="p-2.5 sm:p-3 space-y-1">
+            {/* Weekday labels */}
+            <div className="grid grid-cols-7 gap-0.5 px-1.5 pb-1">
+              {['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map((label) => (
+                <div
+                  key={label}
+                  className="text-center text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500"
+                >
+                  {label}
+                </div>
+              ))}
+            </div>
+
+            {/* Clickable Week Rows */}
+            <div className="space-y-1">
+              {monthWeeks.map((week) => {
+                const isSelected = week.weekStartKey === selectedWeekStartKey;
+                return (
+                  <button
+                    key={week.weekStartKey}
+                    type="button"
+                    onClick={() => handleSelectWeekFromCalendar(week.weekStartKey)}
+                    className={`w-full grid grid-cols-7 gap-0.5 px-1.5 py-1.5 rounded-2xl transition-all text-left ${
+                      isSelected
+                        ? 'bg-emerald-50/90 dark:bg-emerald-950/50 ring-2 ring-emerald-500/80 shadow-2xs'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                    }`}
+                    aria-label={`Abrir semana de ${week.rangeLabel}`}
+                  >
+                    {week.days.map((day) => {
+                      const dayLogs = (logsByDate.get(day.dateKey) || []).filter((l) =>
+                        activeTaskIds.has(l.taskId)
+                      );
+                      // Show up to 4 colored dots for completed chores on this day
+                      const dotColors = dayLogs.slice(0, 4).map((l) => {
+                        const liveMember = memberMap.get(l.memberId);
+                        return liveMember?.color || l.memberColor;
+                      });
+
+                      return (
+                        <div
+                          key={day.dateKey}
+                          className="flex flex-col items-center justify-center py-0.5"
+                        >
+                          <span
+                            className={`w-7 h-7 rounded-full flex items-center justify-center text-xs transition-colors ${
+                              day.isToday
+                                ? 'bg-emerald-600 text-white font-extrabold shadow-xs'
+                                : day.inCurrentMonth
+                                  ? isSelected
+                                    ? 'text-emerald-950 dark:text-emerald-100 font-bold'
+                                    : 'text-slate-800 dark:text-slate-200 font-semibold'
+                                  : 'text-slate-300 dark:text-slate-600 font-medium'
+                            }`}
+                          >
+                            {day.dayNumber}
+                          </span>
+                          <div className="h-2 mt-0.5 flex items-center justify-center gap-0.5">
+                            {dotColors.map((dotColor, idx) => (
+                              <span
+                                key={`${day.dateKey}-dot-${idx}`}
+                                className="w-1.5 h-1.5 rounded-full"
+                                style={{ backgroundColor: dotColor }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-[11px] text-center text-slate-400 dark:text-slate-500 pt-1">
+              Toque em qualquer semana acima para visualizar ou preencher a tabela abaixo.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Weekly Chores Table Card */}
+      <div
+        ref={weeklyTableRef}
+        className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden"
+      >
+        {/* Weekly Header */}
+        <div className="px-3.5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-1 min-w-0">
+            <button
+              type="button"
+              onClick={() => handleShiftSelectedWeek(-1)}
+              className="p-1.5 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+              aria-label="Semana anterior"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center space-x-1.5">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  {selectedWeekRangeLabel}
+                </h3>
+                {isViewingCurrentWeek && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold shrink-0">
+                    Atual
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-slate-400 dark:text-slate-500 block">
+                Toque em um quadradinho para marcar quem fez
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleShiftSelectedWeek(1)}
+              className="p-1.5 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+              aria-label="Próxima semana"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={openCreateTaskModal}
+            className="px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-xs font-bold flex items-center space-x-1 shrink-0 transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Nova</span>
+          </button>
+        </div>
+
+        {/* Empty State or Weekly Grid Table */}
+        {tasks.length === 0 ? (
+          <div className="p-6 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center">
+              <Sparkles className="w-6 h-6" />
+            </div>
+            <div className="space-y-1 max-w-xs mx-auto">
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                Monte o quadro de tarefas da casa
+              </h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Comece com tarefas comuns do dia a dia ou crie sua própria lista personalizada.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={seedDefaultTasks}
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm flex items-center justify-center space-x-1.5 transition-colors"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Carregar tarefas sugeridas</span>
+              </button>
+              <button
+                type="button"
+                onClick={openCreateTaskModal}
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center space-x-1.5 transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Criar primeira tarefa</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse">
+              <thead>
+                <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+                  <th className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 text-left py-2.5 pl-3.5 pr-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[116px] sm:min-w-[155px] shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]">
+                    Tarefa
+                  </th>
+                  {selectedWeekDays.map((day) => (
+                    <th
+                      key={day.dateKey}
+                      className={`py-2 px-1 text-center min-w-[38px] sm:min-w-[46px] ${
+                        day.isToday ? 'bg-emerald-50/70 dark:bg-emerald-950/40' : ''
+                      }`}
+                    >
+                      <span
+                        className={`block text-[10px] font-bold uppercase tracking-tight ${
+                          day.isToday
+                            ? 'text-emerald-700 dark:text-emerald-300'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {day.shortLabel}
+                      </span>
+                      <span
+                        className={`inline-flex items-center justify-center text-[10px] font-bold mt-0.5 ${
+                          day.isToday
+                            ? 'w-5 h-5 rounded-full bg-emerald-600 text-white'
+                            : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      >
+                        {day.dayNumber}
+                      </span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {tasks.map((task) => (
+                  <tr key={task.id} className="group">
+                    {/* Sticky Task Name Cell */}
+                    <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 py-2.5 pl-3 pr-2 align-middle shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]">
+                      <button
+                        type="button"
+                        onClick={() => openEditTaskModal(task)}
+                        className="w-full flex items-center space-x-2 text-left group/task rounded-xl py-0.5 px-1 -mx-1 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors"
+                        title="Toque para editar ou excluir esta tarefa"
+                      >
+                        <span className="text-base leading-none shrink-0">{task.icon || '🧹'}</span>
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 leading-tight line-clamp-2 flex-1 min-w-0">
+                          {task.name}
+                        </span>
+                        <Pencil className="w-3 h-3 text-slate-300 dark:text-slate-600 opacity-0 group-hover/task:opacity-100 transition-opacity shrink-0 hidden sm:block" />
+                      </button>
+                    </td>
+
+                    {/* 7 Day Cells */}
+                    {selectedWeekDays.map((day) => {
+                      const log = logsByCell.get(buildChoreLogId(task.id, day.dateKey));
+                      const liveMember = log ? memberMap.get(log.memberId) : undefined;
+                      const cellColor = liveMember?.color || log?.memberColor;
+                      const cellInitials = liveMember?.initials || log?.memberInitials;
+                      const cellMemberName = liveMember?.name || log?.memberName;
+
+                      return (
+                        <td
+                          key={day.dateKey}
+                          className={`py-2 px-0.5 text-center align-middle ${
+                            day.isToday ? 'bg-emerald-50/40 dark:bg-emerald-950/20' : ''
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setActiveCell({ task, day })}
+                            className={`w-8 h-8 sm:w-9 sm:h-9 mx-auto rounded-xl flex items-center justify-center transition-transform active:scale-90 ${
+                              log
+                                ? 'text-white font-extrabold text-[11px] sm:text-xs tracking-tight shadow-xs'
+                                : day.isToday
+                                  ? 'border border-dashed border-emerald-300 dark:border-emerald-700 bg-white/80 dark:bg-slate-800/60 hover:border-emerald-500'
+                                  : 'border border-dashed border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 hover:border-emerald-400 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/30'
+                            }`}
+                            style={log && cellColor ? { backgroundColor: cellColor } : undefined}
+                            title={
+                              log
+                                ? `${task.name} (${day.shortLabel} ${day.dayNumber}): ${cellMemberName}`
+                                : `Marcar ${task.name} em ${day.shortLabel} ${day.dayNumber}`
+                            }
+                            aria-label={
+                              log
+                                ? `${task.name} em ${day.fullLabel}: feito por ${cellMemberName}`
+                                : `Marcar quem fez ${task.name} em ${day.fullLabel}`
+                            }
+                          >
+                            {log ? cellInitials : null}
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Member Legend & Scoreboard Card */}
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xs p-3.5 sm:p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2">
+            <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Legenda e Placar da Casa
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsMemberModalOpen(true)}
+            className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
+          >
+            Editar cores / pessoas
+          </button>
+        </div>
+
+        {resolvedMembers.length === 0 ? (
+          <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Adicione os moradores da casa para marcar as tarefas com as iniciais e cores de cada um.
+            </p>
+            <button
+              type="button"
+              onClick={() => setIsMemberModalOpen(true)}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0"
+            >
+              + Pessoa
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {resolvedMembers.map((member) => {
+              const wCount = weekMemberCounts.get(member.id) || 0;
+              const mCount = monthMemberCounts.get(member.id) || 0;
+              return (
+                <div
+                  key={member.id}
+                  className="flex items-center justify-between p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 min-w-0"
+                >
+                  <div className="flex items-center space-x-2.5 min-w-0">
+                    <div
+                      className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-extrabold text-white shadow-xs shrink-0"
+                      style={{ backgroundColor: member.color }}
+                    >
+                      {member.initials}
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold text-slate-900 dark:text-white block truncate">
+                        {member.name}
+                      </span>
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500 block">
+                        {mCount} no mês
+                      </span>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 pl-2">
+                    <span className="text-sm font-extrabold text-slate-900 dark:text-white block leading-none">
+                      {wCount}
+                    </span>
+                    <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                      semana
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 1-Tap Cell Member Assignment Modal */}
+      {activeCell && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4"
+          onClick={() => setActiveCell(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center space-x-2.5 min-w-0">
+                <span className="text-2xl leading-none shrink-0">
+                  {activeCell.task.icon || '🧹'}
+                </span>
+                <div className="min-w-0">
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                    {activeCell.task.name}
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {activeCell.day.fullLabel}, {formatShortDayMonth(activeCell.day.dateKey)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveCell(null)}
+                className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-2.5">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Quem fez essa tarefa?
+              </p>
+
+              {resolvedMembers.length === 0 ? (
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 text-center space-y-3">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Nenhum morador cadastrado ainda. Adicione as pessoas da casa para marcar as tarefas.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveCell(null);
+                      setIsMemberModalOpen(true);
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center space-x-1.5"
+                  >
+                    <Users className="w-4 h-4" />
+                    <span>Cadastrar Pessoas da Casa</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto">
+                  {resolvedMembers.map((member) => {
+                    const isSelected = activeCellLog?.memberId === member.id;
+                    return (
+                      <button
+                        key={member.id}
+                        type="button"
+                        onClick={() => handleSelectMemberForCell(member)}
+                        className={`w-full flex items-center justify-between p-2.5 rounded-2xl border transition-all active:scale-[0.99] ${
+                          isSelected
+                            ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/50'
+                            : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center space-x-3 min-w-0">
+                          <span
+                            className="w-10 h-10 rounded-xl flex items-center justify-center text-sm font-extrabold text-white shadow-xs shrink-0"
+                            style={{ backgroundColor: member.color }}
+                          >
+                            {member.initials}
+                          </span>
+                          <div className="text-left min-w-0">
+                            <span className="text-sm font-bold text-slate-900 dark:text-white block truncate">
+                              {member.name}
+                            </span>
+                            {isSelected && (
+                              <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                Marcado • toque novamente para desmarcar
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {isSelected && (
+                          <span className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                            <Check className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activeCellLog && (
+                <button
+                  type="button"
+                  onClick={handleClearActiveCell}
+                  className="w-full py-2.5 mt-1 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100/80 dark:hover:bg-rose-950/60 text-xs font-bold flex items-center justify-center space-x-1.5 transition-colors"
+                >
+                  <Eraser className="w-3.5 h-3.5" />
+                  <span>Limpar marcação</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Chore Task Modal */}
+      {isTaskModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setIsTaskModalOpen(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 dark:text-white text-base">
+                {editingTask ? 'Editar Tarefa Doméstica' : 'Nova Tarefa Doméstica'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsTaskModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTask} className="p-4 sm:p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Nome da Tarefa *
+                </label>
+                <input
+                  type="text"
+                  value={taskNameInput}
+                  onChange={(e) => setTaskNameInput(e.target.value)}
+                  placeholder="Ex: Lavar louça, Passar pano, Cuidar do pet..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  autoFocus
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Ícone
+                </label>
+                <div className="grid grid-cols-6 gap-2">
+                  {CHORE_EMOJI_OPTIONS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => setTaskIconInput(emoji)}
+                      className={`h-10 rounded-xl flex items-center justify-center text-xl border transition-all ${
+                        taskIconInput === emoji
+                          ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950 scale-105 shadow-2xs'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2">
+                {editingTask ? (
+                  <button
+                    type="button"
+                    onClick={handleDeleteTask}
+                    className={`px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-colors ${
+                      confirmDeleteTask
+                        ? 'bg-rose-600 text-white hover:bg-rose-700'
+                        : 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/70'
+                    }`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{confirmDeleteTask ? 'Confirmar exclusão' : 'Excluir'}</span>
+                  </button>
+                ) : (
+                  <div />
+                )}
+
+                <div className="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsTaskModalOpen(false)}
+                    className="px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!taskNameInput.trim()}
+                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
+                  >
+                    {editingTask ? 'Salvar Alterações' : 'Adicionar Tarefa'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Member Manager Modal (with inline color customization) */}
+      <MemberManagerModal
+        isOpen={isMemberModalOpen}
+        members={members}
+        onClose={() => setIsMemberModalOpen(false)}
+        onAddMember={addMember}
+        onUpdateMember={updateMember}
+        onDeleteMember={deleteMember}
+      />
+    </div>
+  );
+};

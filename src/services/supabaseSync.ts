@@ -9,7 +9,9 @@ import {
   Reminder,
   HouseholdMember,
   Receipt,
-  PriceRecord
+  PriceRecord,
+  ChoreTask,
+  ChoreLog
 } from '../types';
 
 export interface UserSession {
@@ -280,6 +282,38 @@ function isMissingColumnError(error: any, ...columnNeedles: string[]): boolean {
 
 function isMissingAuthorColumnError(error: any): boolean {
   return isMissingColumnError(error, 'added_by_');
+}
+
+function isMissingTableError(error: any): boolean {
+  if (!error) return false;
+  const code = String(error.code || '');
+  const msg = String(error.message || '').toLowerCase();
+  return code === '42P01' || code === 'PGRST205' || msg.includes('does not exist') || msg.includes('schema cache');
+}
+
+function mapRemoteChoreTask(t: any): ChoreTask {
+  return {
+    id: t.id,
+    name: t.name,
+    icon: t.icon || '🧹',
+    sortOrder: Number(t.sort_order ?? 0),
+    createdAt: t.created_at,
+    updatedAt: t.updated_at || t.created_at
+  };
+}
+
+function mapRemoteChoreLog(l: any): ChoreLog {
+  return {
+    id: l.id,
+    taskId: l.task_id,
+    date: String(l.chore_date || '').slice(0, 10),
+    memberId: l.member_id,
+    memberName: l.member_name,
+    memberInitials: l.member_initials,
+    memberColor: l.member_color || '#10b981',
+    completedAt: l.completed_at || l.updated_at,
+    updatedAt: l.updated_at || l.completed_at
+  };
 }
 
 function mapRemoteReceipt(remoteRc: any, existingLocal?: Receipt): Receipt {
@@ -757,7 +791,9 @@ export async function logoutUser(): Promise<void> {
       db.reminders,
       db.householdMembers,
       db.receipts,
-      db.priceRecords
+      db.priceRecords,
+      db.choreTasks,
+      db.choreLogs
     ],
     async () => {
       await db.products.clear();
@@ -767,6 +803,8 @@ export async function logoutUser(): Promise<void> {
       await db.householdMembers.clear();
       await db.receipts.clear();
       await db.priceRecords.clear();
+      await db.choreTasks.clear();
+      await db.choreLogs.clear();
     }
   );
 
@@ -1105,7 +1143,9 @@ export async function pullFreshHouseholdData(householdId: string): Promise<void>
       { data: remoteReceipts, error: rcErr },
       { data: remotePriceRecords, error: prErr },
       { data: remoteMembers, error: memErr },
-      { data: remoteHouseData }
+      { data: remoteHouseData },
+      { data: remoteChoreTasks, error: ctErr },
+      { data: remoteChoreLogs, error: clErr }
     ] = await Promise.all([
       client.from('products').select('*').eq('household_id', householdId),
       client.from('shopping_lists').select('*').eq('household_id', householdId),
@@ -1114,13 +1154,17 @@ export async function pullFreshHouseholdData(householdId: string): Promise<void>
       client.from('receipts').select('*').eq('household_id', householdId),
       client.from('price_records').select('*').eq('household_id', householdId),
       client.from('household_members').select('*').eq('household_id', householdId),
-      client.from('households').select('id, name, created_by').eq('id', householdId).maybeSingle()
+      client.from('households').select('id, name, created_by').eq('id', householdId).maybeSingle(),
+      client.from('chore_tasks').select('*').eq('household_id', householdId),
+      client.from('chore_logs').select('*').eq('household_id', householdId)
     ]);
 
     if (prodErr || listErr || itemErr || remErr || rcErr || prErr || memErr) {
       const err = prodErr || listErr || itemErr || remErr || rcErr || prErr || memErr;
       throw new Error(`Erro ao baixar dados da casa: ${err?.message}`);
     }
+    const safeChoreTasks = ctErr && isMissingTableError(ctErr) ? [] : (remoteChoreTasks || []);
+    const safeChoreLogs = clErr && isMissingTableError(clErr) ? [] : (remoteChoreLogs || []);
 
     const freshSyncedIds = new Set<string>();
 
@@ -1133,7 +1177,9 @@ export async function pullFreshHouseholdData(householdId: string): Promise<void>
         db.reminders,
         db.householdMembers,
         db.receipts,
-        db.priceRecords
+        db.priceRecords,
+        db.choreTasks,
+        db.choreLogs
       ],
       async () => {
         // Always clear all local tables so switching households leaves no stale data behind
@@ -1144,6 +1190,24 @@ export async function pullFreshHouseholdData(householdId: string): Promise<void>
         await db.householdMembers.clear();
         await db.receipts.clear();
         await db.priceRecords.clear();
+        await db.choreTasks.clear();
+        await db.choreLogs.clear();
+
+        if (safeChoreTasks.length > 0) {
+          const mappedTasks = safeChoreTasks.map((t: any) => {
+            freshSyncedIds.add(t.id);
+            return mapRemoteChoreTask(t);
+          });
+          await db.choreTasks.bulkPut(mappedTasks);
+        }
+
+        if (safeChoreLogs.length > 0) {
+          const mappedLogs = safeChoreLogs.map((l: any) => {
+            freshSyncedIds.add(l.id);
+            return mapRemoteChoreLog(l);
+          });
+          await db.choreLogs.bulkPut(mappedLogs);
+        }
 
         // Add remote lists
         if (remoteLists?.length) {
@@ -1330,7 +1394,9 @@ export async function triggerFullSync(): Promise<boolean> {
       { data: remoteReceipts, error: rcErr },
       { data: remotePriceRecords, error: prErr },
       { data: remoteMembers, error: memErr },
-      { data: remoteHouseData }
+      { data: remoteHouseData },
+      { data: remoteChoreTasks, error: ctErr },
+      { data: remoteChoreLogs, error: clErr }
     ] = await Promise.all([
       client.from('products').select('*').eq('household_id', householdId),
       client.from('shopping_lists').select('*').eq('household_id', householdId),
@@ -1339,13 +1405,18 @@ export async function triggerFullSync(): Promise<boolean> {
       client.from('receipts').select('*').eq('household_id', householdId),
       client.from('price_records').select('*').eq('household_id', householdId),
       client.from('household_members').select('*').eq('household_id', householdId),
-      client.from('households').select('id, name, created_by').eq('id', householdId).maybeSingle()
+      client.from('households').select('id, name, created_by').eq('id', householdId).maybeSingle(),
+      client.from('chore_tasks').select('*').eq('household_id', householdId),
+      client.from('chore_logs').select('*').eq('household_id', householdId)
     ]);
 
     if (prodErr || listErr || itemErr || remErr || rcErr || prErr || memErr) {
       const err = prodErr || listErr || itemErr || remErr || rcErr || prErr || memErr;
       throw new Error(`Erro ao consultar Supabase: ${err?.message}`);
     }
+    const choreTablesAvailable = !(ctErr && isMissingTableError(ctErr)) && !(clErr && isMissingTableError(clErr));
+    const safeRemoteChoreTasks = choreTablesAvailable ? (remoteChoreTasks || []) : [];
+    const safeRemoteChoreLogs = choreTablesAvailable ? (remoteChoreLogs || []) : [];
 
     const localProducts = await db.products.toArray();
     const localLists = await db.shoppingLists.toArray();
@@ -1354,6 +1425,8 @@ export async function triggerFullSync(): Promise<boolean> {
     const localReceipts = await db.receipts.toArray();
     const localPriceRecords = await db.priceRecords.toArray();
     const localMembers = await db.householdMembers.toArray();
+    const localChoreTasks = await db.choreTasks.toArray();
+    const localChoreLogs = await db.choreLogs.toArray();
 
     const syncedIds = getSyncedIds(householdId);
 
@@ -1367,6 +1440,8 @@ export async function triggerFullSync(): Promise<boolean> {
     const remoteReceiptMap = new Map((remoteReceipts || []).map((rc: any) => [rc.id, rc]));
     const remotePriceMap = new Map((remotePriceRecords || []).map((pr: any) => [pr.id, pr]));
     const remoteMemberMap = new Map((remoteMembers || []).map((m: any) => [m.id, m]));
+    const remoteChoreTaskMap = new Map(safeRemoteChoreTasks.map((t: any) => [t.id, t]));
+    const remoteChoreLogMap = new Map(safeRemoteChoreLogs.map((l: any) => [l.id, l]));
 
     // 2.1 Merge Shopping Lists
     for (const remoteList of remoteLists || []) {
@@ -1778,6 +1853,103 @@ export async function triggerFullSync(): Promise<boolean> {
       }
     }
 
+    // 2.8 & 3.8 Merge & Push Household Chores (Tasks + Daily Logs)
+    if (choreTablesAvailable) {
+      for (const remoteTask of safeRemoteChoreTasks) {
+        syncedIds.add(remoteTask.id);
+        const local = localChoreTasks.find((t) => t.id === remoteTask.id);
+        const remoteUpdatedAt = new Date(remoteTask.updated_at || remoteTask.created_at).getTime();
+        const localUpdatedAt = local ? new Date(local.updatedAt || local.createdAt).getTime() : 0;
+        if (!local || (!isRecentLocalAction(remoteTask.id) && remoteUpdatedAt >= localUpdatedAt)) {
+          await db.choreTasks.put(mapRemoteChoreTask(remoteTask));
+        }
+      }
+
+      for (const local of localChoreTasks) {
+        if (!remoteChoreTaskMap.has(local.id) && syncedIds.has(local.id) && !isRecentLocalAction(local.id)) {
+          await db.choreTasks.delete(local.id);
+          syncedIds.delete(local.id);
+        }
+      }
+
+      for (const remoteLog of safeRemoteChoreLogs) {
+        syncedIds.add(remoteLog.id);
+        const local = localChoreLogs.find((l) => l.id === remoteLog.id);
+        const remoteUpdatedAt = new Date(remoteLog.updated_at || remoteLog.completed_at).getTime();
+        const localUpdatedAt = local ? new Date(local.updatedAt || local.completedAt).getTime() : 0;
+        if (!local || (!isRecentLocalAction(remoteLog.id) && remoteUpdatedAt >= localUpdatedAt)) {
+          await db.choreLogs.put(mapRemoteChoreLog(remoteLog));
+        }
+      }
+
+      for (const local of localChoreLogs) {
+        if (!remoteChoreLogMap.has(local.id) && syncedIds.has(local.id) && !isRecentLocalAction(local.id)) {
+          await db.choreLogs.delete(local.id);
+          syncedIds.delete(local.id);
+        }
+      }
+
+      const updatedLocalChoreTasks = await db.choreTasks.toArray();
+      const tasksToPush = updatedLocalChoreTasks.filter((local) => {
+        const remote = remoteChoreTaskMap.get(local.id);
+        if (!remote) return true;
+        const localUpdatedAt = new Date(local.updatedAt || local.createdAt).getTime();
+        const remoteUpdatedAt = new Date(remote.updated_at || remote.created_at).getTime();
+        return localUpdatedAt > remoteUpdatedAt;
+      });
+
+      if (tasksToPush.length > 0) {
+        tasksToPush.forEach((t) => markRecentLocalAction(t.id));
+        const taskPayload = tasksToPush.map((t) => ({
+          id: t.id,
+          household_id: householdId,
+          name: t.name,
+          icon: t.icon || '🧹',
+          sort_order: t.sortOrder,
+          created_at: t.createdAt,
+          updated_at: t.updatedAt || new Date().toISOString()
+        }));
+        const { error: pushCtErr } = await client.from('chore_tasks').upsert(taskPayload, { onConflict: 'id' });
+        if (!pushCtErr) {
+          tasksToPush.forEach((t) => syncedIds.add(t.id));
+        }
+      }
+
+      const validTaskIds = new Set([
+        ...updatedLocalChoreTasks.map((t) => t.id),
+        ...Array.from(remoteChoreTaskMap.keys())
+      ]);
+      const updatedLocalChoreLogs = await db.choreLogs.toArray();
+      const logsToPush = updatedLocalChoreLogs.filter((local) => {
+        if (!validTaskIds.has(local.taskId)) return false;
+        const remote = remoteChoreLogMap.get(local.id);
+        if (!remote) return true;
+        const localUpdatedAt = new Date(local.updatedAt || local.completedAt).getTime();
+        const remoteUpdatedAt = new Date(remote.updated_at || remote.completed_at).getTime();
+        return localUpdatedAt > remoteUpdatedAt;
+      });
+
+      if (logsToPush.length > 0) {
+        logsToPush.forEach((l) => markRecentLocalAction(l.id));
+        const logPayload = logsToPush.map((l) => ({
+          id: l.id,
+          household_id: householdId,
+          task_id: l.taskId,
+          chore_date: l.date,
+          member_id: l.memberId,
+          member_name: l.memberName,
+          member_initials: l.memberInitials,
+          member_color: l.memberColor,
+          completed_at: l.completedAt,
+          updated_at: l.updatedAt || new Date().toISOString()
+        }));
+        const { error: pushClErr } = await client.from('chore_logs').upsert(logPayload, { onConflict: 'id' });
+        if (!pushClErr) {
+          logsToPush.forEach((l) => syncedIds.add(l.id));
+        }
+      }
+    }
+
     saveSyncedIds(householdId, syncedIds);
 
     const now = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -1843,6 +2015,14 @@ export function setupRealtimeSubscriptions(): void {
       } else if (type === 'MEMBER_DELETE' && id) {
         await db.householdMembers.delete(id);
         notifyStatusChange();
+      } else if (type === 'CHORE_TASK_CHANGE' && data) {
+        await db.choreTasks.put(data);
+      } else if (type === 'CHORE_TASK_DELETE' && id) {
+        await db.choreTasks.delete(id);
+      } else if (type === 'CHORE_LOG_CHANGE' && data) {
+        await db.choreLogs.put(data);
+      } else if (type === 'CHORE_LOG_DELETE' && id) {
+        await db.choreLogs.delete(id);
       }
     };
   }
@@ -2092,6 +2272,48 @@ export function setupRealtimeSubscriptions(): void {
             unmarkIdsSynced(householdId, [payload.old.id]);
             await db.householdMembers.delete(payload.old.id);
             notifyStatusChange();
+          }
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'chore_tasks',
+        filter: `household_id=eq.${householdId}`
+      },
+      async (payload) => {
+        if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+          const t = payload.new as any;
+          markIdsSynced(householdId, [t.id]);
+          await db.choreTasks.put(mapRemoteChoreTask(t));
+        } else if (payload.eventType === 'DELETE') {
+          if (payload.old?.id) {
+            unmarkIdsSynced(householdId, [payload.old.id]);
+            await db.choreTasks.delete(payload.old.id);
+          }
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'chore_logs',
+        filter: `household_id=eq.${householdId}`
+      },
+      async (payload) => {
+        if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+          const l = payload.new as any;
+          markIdsSynced(householdId, [l.id]);
+          await db.choreLogs.put(mapRemoteChoreLog(l));
+        } else if (payload.eventType === 'DELETE') {
+          if (payload.old?.id) {
+            unmarkIdsSynced(householdId, [payload.old.id]);
+            await db.choreLogs.delete(payload.old.id);
           }
         }
       }
@@ -2497,6 +2719,89 @@ export async function deleteSingleMember(id: string): Promise<void> {
   }
 }
 
+export async function pushSingleChoreTask(task: ChoreTask): Promise<void> {
+  markRecentLocalAction(task.id);
+  localBroadcast?.postMessage({ type: 'CHORE_TASK_CHANGE', data: task });
+
+  const client = getSupabaseClient();
+  const session = getCurrentSession();
+  if (!client || !session || !navigator.onLine) return;
+
+  try {
+    const { error } = await client.from('chore_tasks').upsert({
+      id: task.id,
+      household_id: session.householdId,
+      name: task.name,
+      icon: task.icon || '🧹',
+      sort_order: task.sortOrder,
+      created_at: task.createdAt,
+      updated_at: task.updatedAt || new Date().toISOString()
+    }, { onConflict: 'id' });
+    if (!error) markIdsSynced(session.householdId, [task.id]);
+  } catch (err) {
+    console.warn('Falha ao sincronizar tarefa doméstica:', err);
+  }
+}
+
+export async function deleteSingleChoreTask(id: string): Promise<void> {
+  markRecentLocalAction(id);
+  localBroadcast?.postMessage({ type: 'CHORE_TASK_DELETE', id });
+
+  const client = getSupabaseClient();
+  const session = getCurrentSession();
+  if (!client || !session || !navigator.onLine) return;
+
+  try {
+    const { error } = await client.from('chore_tasks').delete().eq('id', id);
+    if (!error) unmarkIdsSynced(session.householdId, [id]);
+  } catch (err) {
+    console.warn('Falha ao excluir tarefa doméstica:', err);
+  }
+}
+
+export async function pushSingleChoreLog(log: ChoreLog): Promise<void> {
+  markRecentLocalAction(log.id);
+  localBroadcast?.postMessage({ type: 'CHORE_LOG_CHANGE', data: log });
+
+  const client = getSupabaseClient();
+  const session = getCurrentSession();
+  if (!client || !session || !navigator.onLine) return;
+
+  try {
+    const { error } = await client.from('chore_logs').upsert({
+      id: log.id,
+      household_id: session.householdId,
+      task_id: log.taskId,
+      chore_date: log.date,
+      member_id: log.memberId,
+      member_name: log.memberName,
+      member_initials: log.memberInitials,
+      member_color: log.memberColor,
+      completed_at: log.completedAt,
+      updated_at: log.updatedAt || new Date().toISOString()
+    }, { onConflict: 'id' });
+    if (!error) markIdsSynced(session.householdId, [log.id]);
+  } catch (err) {
+    console.warn('Falha ao sincronizar registro de tarefa:', err);
+  }
+}
+
+export async function deleteSingleChoreLog(id: string): Promise<void> {
+  markRecentLocalAction(id);
+  localBroadcast?.postMessage({ type: 'CHORE_LOG_DELETE', id });
+
+  const client = getSupabaseClient();
+  const session = getCurrentSession();
+  if (!client || !session || !navigator.onLine) return;
+
+  try {
+    const { error } = await client.from('chore_logs').delete().eq('id', id);
+    if (!error) unmarkIdsSynced(session.householdId, [id]);
+  } catch (err) {
+    console.warn('Falha ao excluir registro de tarefa:', err);
+  }
+}
+
 /**
  * Full JSON Data Backup & Export (100% Offline)
  */
@@ -2508,9 +2813,11 @@ export async function exportDatabaseToJson(): Promise<string> {
   const members = await db.householdMembers.toArray();
   const receipts = await db.receipts.toArray();
   const priceRecords = await db.priceRecords.toArray();
+  const choreTasks = await db.choreTasks.toArray();
+  const choreLogs = await db.choreLogs.toArray();
 
   const backup = {
-    version: 1,
+    version: 2,
     exportDate: new Date().toISOString(),
     appName: 'OrganoCasa',
     data: {
@@ -2520,7 +2827,9 @@ export async function exportDatabaseToJson(): Promise<string> {
       reminders,
       members,
       receipts,
-      priceRecords
+      priceRecords,
+      choreTasks,
+      choreLogs
     }
   };
 
@@ -2535,7 +2844,7 @@ export async function importDatabaseFromJson(jsonString: string): Promise<boolea
     const parsed = JSON.parse(jsonString);
     if (!parsed.data) throw new Error('Formato de backup inválido');
 
-    const { products, lists, listItems, reminders, members, receipts, priceRecords } = parsed.data;
+    const { products, lists, listItems, reminders, members, receipts, priceRecords, choreTasks, choreLogs } = parsed.data;
 
     await db.transaction(
       'rw',
@@ -2546,7 +2855,9 @@ export async function importDatabaseFromJson(jsonString: string): Promise<boolea
         db.reminders,
         db.householdMembers,
         db.receipts,
-        db.priceRecords
+        db.priceRecords,
+        db.choreTasks,
+        db.choreLogs
       ],
       async () => {
         if (products?.length) {
@@ -2576,6 +2887,14 @@ export async function importDatabaseFromJson(jsonString: string): Promise<boolea
         if (priceRecords?.length) {
           await db.priceRecords.clear();
           await db.priceRecords.bulkAdd(priceRecords);
+        }
+        if (choreTasks?.length) {
+          await db.choreTasks.clear();
+          await db.choreTasks.bulkAdd(choreTasks);
+        }
+        if (choreLogs?.length) {
+          await db.choreLogs.clear();
+          await db.choreLogs.bulkAdd(choreLogs);
         }
       }
     );

@@ -3,6 +3,7 @@ import { Header } from './components/layout/Header';
 import { BottomNav, NavTab } from './components/layout/BottomNav';
 import { ShoppingList } from './components/shopping/ShoppingList';
 import { RemindersView } from './components/reminders/RemindersView';
+import { ChoresView } from './components/chores/ChoresView';
 import { ProductCatalogView } from './components/products/ProductCatalogView';
 import { ReceiptHistoryView } from './components/receipts/ReceiptHistoryView';
 import { ReceiptUploadModal } from './components/receipts/ReceiptUploadModal';
@@ -68,7 +69,13 @@ const AppContent: React.FC = () => {
         setIsReceiptUploadOpen(true);
       }
 
-      if (tab === 'shopping' || tab === 'reminders' || tab === 'products' || tab === 'receipts') {
+      if (
+        tab === 'shopping' ||
+        tab === 'reminders' ||
+        tab === 'chores' ||
+        tab === 'products' ||
+        tab === 'receipts'
+      ) {
         setActiveTab(tab);
       }
 
@@ -128,6 +135,8 @@ const AppContent: React.FC = () => {
         )}
 
         {activeTab === 'reminders' && <RemindersView />}
+
+        {activeTab === 'chores' && <ChoresView />}
 
         {activeTab === 'products' && <ProductCatalogView />}
 
