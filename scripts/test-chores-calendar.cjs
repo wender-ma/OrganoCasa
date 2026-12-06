@@ -22,7 +22,8 @@ const {
   buildMonthCalendarWeeks,
   getMemberInitials,
   resolveChoreMembers,
-  buildChoreLogId
+  buildChoreLogId,
+  reorderChoreTasks
 } = require(path.join(outDir, 'choreCalendar.cjs'));
 
 console.log('=== TESTES DE CALENDÁRIO E TAREFAS DOMÉSTICAS ===\n');
@@ -91,5 +92,38 @@ console.log('✓ Atribuição de cores distintas para membros com cor padrão du
 // 6. ID determinístico por célula (tarefa + data)
 assert.strictEqual(buildChoreLogId('chore-1', '2026-12-06'), 'chore-1__2026-12-06');
 console.log('✓ ID determinístico por célula (taskId__dateKey) OK');
+
+// 7. Reordenação de tarefas com atualização sequencial de sortOrder
+const initialTasks = [
+  { id: 't1', name: 'Lavar louça', sortOrder: 0 },
+  { id: 't2', name: 'Lavar roupa', sortOrder: 1 },
+  { id: 't3', name: 'Limpar a casa', sortOrder: 2 },
+  { id: 't4', name: 'Fazer comida', sortOrder: 3 }
+];
+const movedDown = reorderChoreTasks(initialTasks, 0, 2);
+assert.deepStrictEqual(
+  movedDown.map((t) => [t.id, t.sortOrder]),
+  [
+    ['t2', 0],
+    ['t3', 1],
+    ['t1', 2],
+    ['t4', 3]
+  ]
+);
+const movedUp = reorderChoreTasks(movedDown, 3, 0);
+assert.deepStrictEqual(
+  movedUp.map((t) => [t.id, t.sortOrder]),
+  [
+    ['t4', 0],
+    ['t2', 1],
+    ['t3', 2],
+    ['t1', 3]
+  ]
+);
+// Limites inválidos preservam referência
+assert.strictEqual(reorderChoreTasks(initialTasks, -1, 2), initialTasks);
+assert.strictEqual(reorderChoreTasks(initialTasks, 1, 99), initialTasks);
+assert.strictEqual(reorderChoreTasks(initialTasks, 2, 2), initialTasks);
+console.log('✓ Reordenação de tarefas (subir, descer e proteção de limites) OK');
 
 console.log('\n🎉 Todos os testes de tarefas domésticas passaram com sucesso!');

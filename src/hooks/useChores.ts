@@ -6,6 +6,7 @@ import {
   buildChoreLogId,
   DEFAULT_CHORE_SUGGESTIONS,
   getMemberInitials,
+  reorderChoreTasks,
   ResolvedChoreMember,
   resolveChoreMembers
 } from '../utils/choreCalendar';
@@ -117,6 +118,29 @@ export function useChores() {
     }
   }
 
+  async function moveTask(fromIndex: number, toIndex: number) {
+    if (fromIndex === toIndex) return;
+    const reordered = reorderChoreTasks(tasks, fromIndex, toIndex);
+    if (reordered === tasks) return;
+
+    const now = new Date().toISOString();
+    const changed: ChoreTask[] = [];
+    const oldOrderById = new Map(tasks.map((t) => [t.id, t.sortOrder]));
+
+    for (const task of reordered) {
+      if (oldOrderById.get(task.id) !== task.sortOrder) {
+        changed.push({ ...task, updatedAt: now });
+      }
+    }
+
+    if (changed.length === 0) return;
+
+    await db.choreTasks.bulkPut(changed);
+    for (const updatedTask of changed) {
+      pushSingleChoreTask(updatedTask).catch(console.warn);
+    }
+  }
+
   async function seedDefaultTasks() {
     const existing = await db.choreTasks.toArray();
     if (existing.length > 0) return;
@@ -219,6 +243,7 @@ export function useChores() {
     addTask,
     updateTask,
     deleteTask,
+    moveTask,
     seedDefaultTasks,
     assignChoreLog,
     clearChoreLog,

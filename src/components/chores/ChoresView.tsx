@@ -1,5 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   CalendarCheck2,
   CalendarDays,
   Check,
@@ -8,6 +12,7 @@ import {
   ChevronRight,
   ChevronUp,
   Eraser,
+  GripVertical,
   Pencil,
   Plus,
   Sparkles,
@@ -62,6 +67,7 @@ export const ChoresView: React.FC = () => {
     addTask,
     updateTask,
     deleteTask,
+    moveTask,
     seedDefaultTasks,
     assignChoreLog,
     clearChoreLog,
@@ -80,6 +86,9 @@ export const ChoresView: React.FC = () => {
 
   const [activeCell, setActiveCell] = useState<ActiveCellState | null>(null);
   const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
+  const [isReordering, setIsReordering] = useState(false);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   // Add / Edit Chore Task modal state
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
@@ -89,6 +98,7 @@ export const ChoresView: React.FC = () => {
   const [confirmDeleteTask, setConfirmDeleteTask] = useState(false);
 
   const weeklyTableRef = useRef<HTMLDivElement>(null);
+  const reorderListRef = useRef<HTMLDivElement>(null);
 
   const memberMap = useMemo(() => {
     const map = new Map<string, ResolvedChoreMember>();
@@ -260,6 +270,52 @@ export const ChoresView: React.FC = () => {
     setActiveCell(null);
   };
 
+  // Pointer drag-and-drop handlers for touch & desktop reordering
+  const handleDragHandlePointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    index: number
+  ) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragIndex(index);
+    setDragOverIndex(index);
+  };
+
+  const handleDragHandlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (dragIndex === null || !reorderListRef.current) return;
+    const rows = reorderListRef.current.querySelectorAll<HTMLElement>('[data-chore-index]');
+    let targetIdx = dragOverIndex ?? dragIndex;
+
+    for (let i = 0; i < rows.length; i += 1) {
+      const rect = rows[i].getBoundingClientRect();
+      const midpoint = rect.top + rect.height / 2;
+      if (e.clientY < midpoint) {
+        targetIdx = i;
+        break;
+      }
+      targetIdx = i;
+    }
+
+    if (targetIdx !== dragOverIndex) {
+      setDragOverIndex(targetIdx);
+    }
+  };
+
+  const handleDragHandlePointerEnd = async (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (dragIndex === null) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const from = dragIndex;
+    const to = dragOverIndex;
+    setDragIndex(null);
+    setDragOverIndex(null);
+
+    if (to !== null && from !== to) {
+      await moveTask(from, to);
+    }
+  };
+
   const isViewingCurrentWeek = selectedWeekStartKey === currentWeekStartKey;
 
   return (
@@ -287,7 +343,7 @@ export const ChoresView: React.FC = () => {
               title="Gerenciar pessoas e cores"
             >
               <Users className="w-3.5 h-3.5" />
-              <span className="hidden xs:inline">Membros</span>
+              <span className="hidden sm:inline">Membros</span>
             </button>
             <button
               type="button"
@@ -498,7 +554,9 @@ export const ChoresView: React.FC = () => {
                 )}
               </div>
               <span className="text-[11px] text-slate-400 dark:text-slate-500 block">
-                Toque em um quadradinho para marcar quem fez
+                {isReordering
+                  ? 'Arraste ou use as setas para mudar a ordem'
+                  : 'Toque em um quadradinho para marcar quem fez'}
               </span>
             </div>
             <button
@@ -511,17 +569,43 @@ export const ChoresView: React.FC = () => {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={openCreateTaskModal}
-            className="px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-xs font-bold flex items-center space-x-1 shrink-0 transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Nova</span>
-          </button>
+          <div className="flex items-center space-x-1.5 shrink-0">
+            {tasks.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setIsReordering((prev) => !prev)}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1 transition-colors ${
+                  isReordering
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+                title={isReordering ? 'Concluir organização' : 'Organizar ordem das tarefas'}
+              >
+                {isReordering ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Concluir</span>
+                  </>
+                ) : (
+                  <>
+                    <ArrowUpDown className="w-3.5 h-3.5" />
+                    <span>Ordem</span>
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={openCreateTaskModal}
+              className="px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-xs font-bold flex items-center space-x-1 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Nova</span>
+            </button>
+          </div>
         </div>
 
-        {/* Empty State or Weekly Grid Table */}
+        {/* Empty State, Reorder List, or Weekly Grid Table */}
         {tasks.length === 0 ? (
           <div className="p-6 text-center space-y-4">
             <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center">
@@ -553,6 +637,73 @@ export const ChoresView: React.FC = () => {
                 <span>Criar primeira tarefa</span>
               </button>
             </div>
+          </div>
+        ) : isReordering ? (
+          <div ref={reorderListRef} className="p-3 space-y-2">
+            {tasks.map((task, idx) => {
+              const isDragging = dragIndex === idx;
+              const isDropTarget =
+                dragIndex !== null && dragOverIndex === idx && dragIndex !== idx;
+
+              return (
+                <div
+                  key={task.id}
+                  data-chore-index={idx}
+                  className={`flex items-center justify-between gap-2 p-2.5 rounded-2xl border transition-all ${
+                    isDragging
+                      ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/50 shadow-md scale-[1.01]'
+                      : isDropTarget
+                        ? 'border-emerald-400 border-dashed bg-emerald-50/40 dark:bg-emerald-950/30'
+                        : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60'
+                  }`}
+                >
+                  <div className="flex items-center space-x-2.5 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onPointerDown={(e) => handleDragHandlePointerDown(e, idx)}
+                      onPointerMove={handleDragHandlePointerMove}
+                      onPointerUp={handleDragHandlePointerEnd}
+                      onPointerCancel={handleDragHandlePointerEnd}
+                      className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-grab active:cursor-grabbing touch-none shrink-0"
+                      aria-label={`Arrastar ${task.name}`}
+                      title="Segure e arraste para reordenar"
+                    >
+                      <GripVertical className="w-4 h-4" />
+                    </button>
+                    <span className="w-5 text-center text-[11px] font-bold text-slate-400 dark:text-slate-500 shrink-0">
+                      {idx + 1}
+                    </span>
+                    <span className="text-lg leading-none shrink-0">{task.icon || '🧹'}</span>
+                    <span className="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      {task.name}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center space-x-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => moveTask(idx, idx - 1)}
+                      disabled={idx === 0}
+                      className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-600 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                      aria-label={`Mover ${task.name} para cima`}
+                      title="Mover para cima"
+                    >
+                      <ArrowUp className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveTask(idx, idx + 1)}
+                      disabled={idx === tasks.length - 1}
+                      className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-600 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                      aria-label={`Mover ${task.name} para baixo`}
+                      title="Mover para baixo"
+                    >
+                      <ArrowDown className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -733,221 +884,227 @@ export const ChoresView: React.FC = () => {
         )}
       </div>
 
-      {/* 1-Tap Cell Member Assignment Modal */}
-      {activeCell && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4"
-          onClick={() => setActiveCell(null)}
-        >
+      {/* 1-Tap Cell Member Assignment Modal (rendered via Portal to escape iOS <main> stacking context) */}
+      {activeCell &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setActiveCell(null)}
           >
-            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center space-x-2.5 min-w-0">
-                <span className="text-2xl leading-none shrink-0">
-                  {activeCell.task.icon || '🧹'}
-                </span>
-                <div className="min-w-0">
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {activeCell.task.name}
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {activeCell.day.fullLabel}, {formatShortDayMonth(activeCell.day.dateKey)}
-                  </p>
+            <div
+              className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full max-h-[85dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in zoom-in-95 duration-150"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center space-x-2.5 min-w-0">
+                  <span className="text-2xl leading-none shrink-0">
+                    {activeCell.task.icon || '🧹'}
+                  </span>
+                  <div className="min-w-0">
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                      {activeCell.task.name}
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {activeCell.day.fullLabel}, {formatShortDayMonth(activeCell.day.dateKey)}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveCell(null)}
-                className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-2.5">
-              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Quem fez essa tarefa?
-              </p>
-
-              {resolvedMembers.length === 0 ? (
-                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 text-center space-y-3">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Nenhum morador cadastrado ainda. Adicione as pessoas da casa para marcar as tarefas.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveCell(null);
-                      setIsMemberModalOpen(true);
-                    }}
-                    className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center space-x-1.5"
-                  >
-                    <Users className="w-4 h-4" />
-                    <span>Cadastrar Pessoas da Casa</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-64 overflow-y-auto">
-                  {resolvedMembers.map((member) => {
-                    const isSelected = activeCellLog?.memberId === member.id;
-                    return (
-                      <button
-                        key={member.id}
-                        type="button"
-                        onClick={() => handleSelectMemberForCell(member)}
-                        className={`w-full flex items-center justify-between p-2.5 rounded-2xl border transition-all active:scale-[0.99] ${
-                          isSelected
-                            ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/50'
-                            : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <div className="flex items-center space-x-3 min-w-0">
-                          <span
-                            className="w-10 h-10 rounded-xl flex items-center justify-center text-sm font-extrabold text-white shadow-xs shrink-0"
-                            style={{ backgroundColor: member.color }}
-                          >
-                            {member.initials}
-                          </span>
-                          <div className="text-left min-w-0">
-                            <span className="text-sm font-bold text-slate-900 dark:text-white block truncate">
-                              {member.name}
-                            </span>
-                            {isSelected && (
-                              <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                                Marcado • toque novamente para desmarcar
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {isSelected && (
-                          <span className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                            <Check className="w-3.5 h-3.5" />
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {activeCellLog && (
                 <button
                   type="button"
-                  onClick={handleClearActiveCell}
-                  className="w-full py-2.5 mt-1 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100/80 dark:hover:bg-rose-950/60 text-xs font-bold flex items-center justify-center space-x-1.5 transition-colors"
+                  onClick={() => setActiveCell(null)}
+                  className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
-                  <Eraser className="w-3.5 h-3.5" />
-                  <span>Limpar marcação</span>
+                  <X className="w-5 h-5" />
                 </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Add / Edit Chore Task Modal */}
-      {isTaskModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setIsTaskModalOpen(false)}
-        >
-          <div
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-              <h3 className="font-bold text-slate-900 dark:text-white text-base">
-                {editingTask ? 'Editar Tarefa Doméstica' : 'Nova Tarefa Doméstica'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsTaskModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveTask} className="p-4 sm:p-5 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Nome da Tarefa *
-                </label>
-                <input
-                  type="text"
-                  value={taskNameInput}
-                  onChange={(e) => setTaskNameInput(e.target.value)}
-                  placeholder="Ex: Lavar louça, Passar pano, Cuidar do pet..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  autoFocus
-                  required
-                />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Ícone
-                </label>
-                <div className="grid grid-cols-6 gap-2">
-                  {CHORE_EMOJI_OPTIONS.map((emoji) => (
+              <div className="p-4 space-y-2.5 overflow-y-auto flex-1">
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Quem fez essa tarefa?
+                </p>
+
+                {resolvedMembers.length === 0 ? (
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 text-center space-y-3">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Nenhum morador cadastrado ainda. Adicione as pessoas da casa para marcar as tarefas.
+                    </p>
                     <button
-                      key={emoji}
                       type="button"
-                      onClick={() => setTaskIconInput(emoji)}
-                      className={`h-10 rounded-xl flex items-center justify-center text-xl border transition-all ${
-                        taskIconInput === emoji
-                          ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950 scale-105 shadow-2xs'
-                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700'
-                      }`}
+                      onClick={() => {
+                        setActiveCell(null);
+                        setIsMemberModalOpen(true);
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center space-x-1.5"
                     >
-                      {emoji}
+                      <Users className="w-4 h-4" />
+                      <span>Cadastrar Pessoas da Casa</span>
                     </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-2">
-                {editingTask ? (
-                  <button
-                    type="button"
-                    onClick={handleDeleteTask}
-                    className={`px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-colors ${
-                      confirmDeleteTask
-                        ? 'bg-rose-600 text-white hover:bg-rose-700'
-                        : 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/70'
-                    }`}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>{confirmDeleteTask ? 'Confirmar exclusão' : 'Excluir'}</span>
-                  </button>
+                  </div>
                 ) : (
-                  <div />
+                  <div className="space-y-2">
+                    {resolvedMembers.map((member) => {
+                      const isSelected = activeCellLog?.memberId === member.id;
+                      return (
+                        <button
+                          key={member.id}
+                          type="button"
+                          onClick={() => handleSelectMemberForCell(member)}
+                          className={`w-full flex items-center justify-between p-2.5 rounded-2xl border transition-all active:scale-[0.99] ${
+                            isSelected
+                              ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/50'
+                              : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-center space-x-3 min-w-0">
+                            <span
+                              className="w-10 h-10 rounded-xl flex items-center justify-center text-sm font-extrabold text-white shadow-xs shrink-0"
+                              style={{ backgroundColor: member.color }}
+                            >
+                              {member.initials}
+                            </span>
+                            <div className="text-left min-w-0">
+                              <span className="text-sm font-bold text-slate-900 dark:text-white block truncate">
+                                {member.name}
+                              </span>
+                              {isSelected && (
+                                <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                  Marcado • toque novamente para desmarcar
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {isSelected && (
+                            <span className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                              <Check className="w-3.5 h-3.5" />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
 
-                <div className="flex items-center space-x-2">
+                {activeCellLog && (
                   <button
                     type="button"
-                    onClick={() => setIsTaskModalOpen(false)}
-                    className="px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    onClick={handleClearActiveCell}
+                    className="w-full py-2.5 mt-1 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100/80 dark:hover:bg-rose-950/60 text-xs font-bold flex items-center justify-center space-x-1.5 transition-colors"
                   >
-                    Cancelar
+                    <Eraser className="w-3.5 h-3.5" />
+                    <span>Limpar marcação</span>
                   </button>
-                  <button
-                    type="submit"
-                    disabled={!taskNameInput.trim()}
-                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
-                  >
-                    {editingTask ? 'Salvar Alterações' : 'Adicionar Tarefa'}
-                  </button>
-                </div>
+                )}
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Add / Edit Chore Task Modal (rendered via Portal) */}
+      {isTaskModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setIsTaskModalOpen(false)}
+          >
+            <div
+              className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full max-h-[85dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in zoom-in-95 duration-150"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0">
+                <h3 className="font-bold text-slate-900 dark:text-white text-base">
+                  {editingTask ? 'Editar Tarefa Doméstica' : 'Nova Tarefa Doméstica'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsTaskModalOpen(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveTask} className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Nome da Tarefa *
+                  </label>
+                  <input
+                    type="text"
+                    value={taskNameInput}
+                    onChange={(e) => setTaskNameInput(e.target.value)}
+                    placeholder="Ex: Lavar louça, Passar pano, Cuidar do pet..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    autoFocus
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Ícone
+                  </label>
+                  <div className="grid grid-cols-6 gap-2">
+                    {CHORE_EMOJI_OPTIONS.map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => setTaskIconInput(emoji)}
+                        className={`h-10 rounded-xl flex items-center justify-center text-xl border transition-all ${
+                          taskIconInput === emoji
+                            ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950 scale-105 shadow-2xs'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2">
+                  {editingTask ? (
+                    <button
+                      type="button"
+                      onClick={handleDeleteTask}
+                      className={`px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-colors ${
+                        confirmDeleteTask
+                          ? 'bg-rose-600 text-white hover:bg-rose-700'
+                          : 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/70'
+                      }`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{confirmDeleteTask ? 'Confirmar exclusão' : 'Excluir'}</span>
+                    </button>
+                  ) : (
+                    <div />
+                  )}
+
+                  <div className="flex items-center space-x-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsTaskModalOpen(false)}
+                      className="px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!taskNameInput.trim()}
+                      className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
+                    >
+                      {editingTask ? 'Salvar Alterações' : 'Adicionar Tarefa'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Member Manager Modal (with inline color customization) */}
       <MemberManagerModal

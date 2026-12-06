@@ -260,3 +260,31 @@ export function resolveChoreMembers(members: HouseholdMember[]): ResolvedChoreMe
 export function buildChoreLogId(taskId: string, dateKey: string): string {
   return `${taskId}__${dateKey}`;
 }
+
+/**
+ * Reorders a chore task list by moving the item at `fromIndex` to `toIndex`,
+ * returning a new array with sequential `sortOrder` (0..n-1).
+ */
+export function reorderChoreTasks<T extends { id: string; sortOrder: number }>(
+  tasks: T[],
+  fromIndex: number,
+  toIndex: number
+): T[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= tasks.length ||
+    toIndex >= tasks.length
+  ) {
+    return tasks;
+  }
+
+  const next = [...tasks];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next.map((task, idx) => ({
+    ...task,
+    sortOrder: idx
+  }));
+}
