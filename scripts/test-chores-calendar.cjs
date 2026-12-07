@@ -23,6 +23,9 @@ const {
   getMemberInitials,
   resolveChoreMembers,
   buildChoreLogId,
+  encodeChoreLogParticipants,
+  parseChoreLogParticipants,
+  isJointChoreLog,
   reorderChoreTasks
 } = require(path.join(outDir, 'choreCalendar.cjs'));
 
@@ -125,5 +128,34 @@ assert.strictEqual(reorderChoreTasks(initialTasks, -1, 2), initialTasks);
 assert.strictEqual(reorderChoreTasks(initialTasks, 1, 99), initialTasks);
 assert.strictEqual(reorderChoreTasks(initialTasks, 2, 2), initialTasks);
 console.log('✓ Reordenação de tarefas (subir, descer e proteção de limites) OK');
+
+// 8. Ação conjunta (2 ou mais pessoas) com codificação/decodificação retrocompatível
+const soloEncoded = encodeChoreLogParticipants([
+  { id: 'm1', name: 'wender_ma', initials: 'WM', color: '#10b981' }
+]);
+assert.strictEqual(soloEncoded.memberId, 'm1');
+assert.strictEqual(isJointChoreLog(soloEncoded), false);
+assert.strictEqual(parseChoreLogParticipants(soloEncoded).length, 1);
+
+const jointEncoded = encodeChoreLogParticipants([
+  { id: 'm1', name: 'wender_ma', initials: 'WM', color: '#10b981' },
+  { id: 'm2', name: 'paulasilva-01', initials: 'PA', color: '#3b82f6' },
+  { id: 'm1', name: 'wender_ma', initials: 'WM', color: '#10b981' } // duplicata deve ser ignorada
+]);
+assert.strictEqual(jointEncoded.memberId, 'm1|m2');
+assert.strictEqual(jointEncoded.memberInitials, 'WM+PA');
+assert.strictEqual(jointEncoded.memberColor, '#10b981|#3b82f6');
+assert.strictEqual(isJointChoreLog(jointEncoded), true);
+
+const liveMap = new Map([
+  ['m1', { id: 'm1', name: 'Wender', initials: 'WE', color: '#8b5cf6' }],
+  ['m2', { id: 'm2', name: 'Paula', initials: 'PA', color: '#ec4899' }]
+]);
+const parsedJoint = parseChoreLogParticipants(jointEncoded, liveMap);
+assert.strictEqual(parsedJoint.length, 2);
+assert.strictEqual(parsedJoint[0].memberColor, '#8b5cf6');
+assert.strictEqual(parsedJoint[1].memberColor, '#ec4899');
+assert.strictEqual(parsedJoint[0].memberInitials, 'WE');
+console.log('✓ Ação conjunta (encode, parse, deduplicação e atualização dinâmica de cores) OK');
 
 console.log('\n🎉 Todos os testes de tarefas domésticas passaram com sucesso!');

@@ -33,6 +33,15 @@ export interface ResolvedChoreMember {
   userId?: string;
 }
 
+export interface ChoreParticipant {
+  memberId: string;
+  memberName: string;
+  memberInitials: string;
+  memberColor: string;
+}
+
+export const CHORE_JOINT_SEPARATOR = '|';
+
 export const CHORE_MEMBER_PALETTE = [
   '#10b981', // emerald
   '#3b82f6', // blue
@@ -259,6 +268,89 @@ export function resolveChoreMembers(members: HouseholdMember[]): ResolvedChoreMe
 
 export function buildChoreLogId(taskId: string, dateKey: string): string {
   return `${taskId}__${dateKey}`;
+}
+
+/**
+ * Encodes one or multiple members into the backward-compatible ChoreLog columns
+ * so joint actions ("os 2 fizeram juntos") sync seamlessly without schema changes.
+ */
+export function encodeChoreLogParticipants(
+  members: Array<{ id: string; name: string; initials: string; color: string }>
+): {
+  memberId: string;
+  memberName: string;
+  memberInitials: string;
+  memberColor: string;
+} {
+  const unique: Array<{ id: string; name: string; initials: string; color: string }> = [];
+  const seen = new Set<string>();
+  for (const m of members) {
+    if (!m.id || seen.has(m.id)) continue;
+    seen.add(m.id);
+    unique.push(m);
+  }
+
+  return {
+    memberId: unique.map((m) => m.id).join(CHORE_JOINT_SEPARATOR),
+    memberName: unique.map((m) => m.name).join(' + '),
+    memberInitials: unique.map((m) => m.initials).join('+'),
+    memberColor: unique.map((m) => m.color).join(CHORE_JOINT_SEPARATOR)
+  };
+}
+
+/**
+ * Parses a ChoreLog (solo or joint) into individual participants,
+ * preferring live color/name/initials from `memberMap` when available.
+ */
+export function parseChoreLogParticipants(
+  log: {
+    memberId: string;
+    memberName: string;
+    memberInitials: string;
+    memberColor: string;
+  },
+  memberMap?: Map<string, ResolvedChoreMember>
+): ChoreParticipant[] {
+  const rawIds = (log.memberId || '')
+    .split(CHORE_JOINT_SEPARATOR)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (rawIds.length <= 1) {
+    const id = rawIds[0] || log.memberId;
+    const live = memberMap?.get(id);
+    return [
+      {
+        memberId: id,
+        memberName: live?.name || log.memberName,
+        memberInitials: live?.initials || log.memberInitials,
+        memberColor: live?.color || log.memberColor
+      }
+    ];
+  }
+
+  const rawNames = (log.memberName || '').split(' + ').map((s) => s.trim());
+  const rawInitials = (log.memberInitials || '').split('+').map((s) => s.trim());
+  const rawColors = (log.memberColor || '').split(CHORE_JOINT_SEPARATOR).map((s) => s.trim());
+
+  return rawIds.map((id, idx) => {
+    const live = memberMap?.get(id);
+    const fallbackName = rawNames[idx] || log.memberName;
+    const fallbackInitials = rawInitials[idx] || getMemberInitials(fallbackName);
+    const fallbackColor =
+      rawColors[idx] || CHORE_MEMBER_PALETTE[idx % CHORE_MEMBER_PALETTE.length];
+
+    return {
+      memberId: id,
+      memberName: live?.name || fallbackName,
+      memberInitials: live?.initials || fallbackInitials,
+      memberColor: live?.color || fallbackColor
+    };
+  });
+}
+
+export function isJointChoreLog(log: { memberId: string }): boolean {
+  return (log.memberId || '').includes(CHORE_JOINT_SEPARATOR);
 }
 
 /**

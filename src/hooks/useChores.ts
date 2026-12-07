@@ -5,7 +5,9 @@ import { ChoreLog, ChoreTask, HouseholdMember } from '../types';
 import {
   buildChoreLogId,
   DEFAULT_CHORE_SUGGESTIONS,
+  encodeChoreLogParticipants,
   getMemberInitials,
+  parseChoreLogParticipants,
   reorderChoreTasks,
   ResolvedChoreMember,
   resolveChoreMembers
@@ -164,17 +166,28 @@ export function useChores() {
     }
   }
 
-  async function assignChoreLog(taskId: string, dateKey: string, member: ResolvedChoreMember) {
+  async function assignChoreLogMembers(
+    taskId: string,
+    dateKey: string,
+    selectedMembers: ResolvedChoreMember[]
+  ) {
+    if (selectedMembers.length === 0) {
+      await clearChoreLog(taskId, dateKey);
+      return null;
+    }
+
     const now = new Date().toISOString();
     const id = buildChoreLogId(taskId, dateKey);
+    const encoded = encodeChoreLogParticipants(selectedMembers);
+
     const log: ChoreLog = {
       id,
       taskId,
       date: dateKey,
-      memberId: member.id,
-      memberName: member.name,
-      memberInitials: member.initials,
-      memberColor: member.color,
+      memberId: encoded.memberId,
+      memberName: encoded.memberName,
+      memberInitials: encoded.memberInitials,
+      memberColor: encoded.memberColor,
       completedAt: now,
       updatedAt: now
     };
@@ -182,6 +195,10 @@ export function useChores() {
     await db.choreLogs.put(log);
     pushSingleChoreLog(log).catch(console.warn);
     return log;
+  }
+
+  async function assignChoreLog(taskId: string, dateKey: string, member: ResolvedChoreMember) {
+    return assignChoreLogMembers(taskId, dateKey, [member]);
   }
 
   async function clearChoreLog(taskId: string, dateKey: string) {
@@ -208,18 +225,41 @@ export function useChores() {
     if (updated) {
       pushSingleMember(updated).catch(console.warn);
 
-      // Keep existing chore squares visually aligned with the member's updated color/name
-      const memberLogs = await db.choreLogs.where('memberId').equals(id).toArray();
-      if (memberLogs.length > 0) {
+      // Keep existing chore squares (both solo and joint) aligned with updated color/name
+      const allLogs = await db.choreLogs.toArray();
+      const affectedLogs = allLogs.filter((l) =>
+        parseChoreLogParticipants(l).some((p) => p.memberId === id)
+      );
+
+      if (affectedLogs.length > 0) {
         const now = new Date().toISOString();
         const nextInitials = getMemberInitials(updated.name);
-        const refreshedLogs: ChoreLog[] = memberLogs.map((l) => ({
-          ...l,
-          memberName: updated.name,
-          memberInitials: nextInitials,
-          memberColor: updated.color || l.memberColor,
-          updatedAt: now
-        }));
+        const refreshedLogs: ChoreLog[] = affectedLogs.map((l) => {
+          const participants = parseChoreLogParticipants(l).map((p) =>
+            p.memberId === id
+              ? {
+                  id: p.memberId,
+                  name: updated.name,
+                  initials: nextInitials,
+                  color: updated.color || p.memberColor
+                }
+              : {
+                  id: p.memberId,
+                  name: p.memberName,
+                  initials: p.memberInitials,
+                  color: p.memberColor
+                }
+          );
+          const encoded = encodeChoreLogParticipants(participants);
+          return {
+            ...l,
+            memberId: encoded.memberId,
+            memberName: encoded.memberName,
+            memberInitials: encoded.memberInitials,
+            memberColor: encoded.memberColor,
+            updatedAt: now
+          };
+        });
         await db.choreLogs.bulkPut(refreshedLogs);
         for (const refreshed of refreshedLogs) {
           pushSingleChoreLog(refreshed).catch(console.warn);
@@ -246,6 +286,7 @@ export function useChores() {
     moveTask,
     seedDefaultTasks,
     assignChoreLog,
+    assignChoreLogMembers,
     clearChoreLog,
     addMember,
     updateMember,

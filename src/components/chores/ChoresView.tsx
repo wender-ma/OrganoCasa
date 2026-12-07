@@ -25,10 +25,12 @@ import { useChores } from '../../hooks/useChores';
 import {
   buildChoreLogId,
   buildMonthCalendarWeeks,
+  ChoreParticipant,
   formatMonthYearTitle,
   formatShortDayMonth,
   getMondayKeyOfDate,
   getWeekDays,
+  parseChoreLogParticipants,
   parseDateKey,
   ResolvedChoreMember,
   shiftWeekStartKey,
@@ -70,6 +72,7 @@ export const ChoresView: React.FC = () => {
     moveTask,
     seedDefaultTasks,
     assignChoreLog,
+    assignChoreLogMembers,
     clearChoreLog,
     addMember,
     updateMember,
@@ -85,6 +88,8 @@ export const ChoresView: React.FC = () => {
   const [isCalendarExpanded, setIsCalendarExpanded] = useState(true);
 
   const [activeCell, setActiveCell] = useState<ActiveCellState | null>(null);
+  const [isCustomJointMode, setIsCustomJointMode] = useState(false);
+  const [customJointIds, setCustomJointIds] = useState<string[]>([]);
   const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
   const [isReordering, setIsReordering] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -132,28 +137,38 @@ export const ChoresView: React.FC = () => {
 
   const activeTaskIds = useMemo(() => new Set(tasks.map((t) => t.id)), [tasks]);
 
-  // Weekly & monthly stats per member
-  const { weekTotalCount, weekMemberCounts, monthMemberCounts } = useMemo(() => {
+  // Weekly & monthly stats per member (joint chores credit every participant!)
+  const { weekTotalCount, weekJointCount, weekMemberCounts, monthMemberCounts } = useMemo(() => {
     const weekCounts = new Map<string, number>();
     const monthCounts = new Map<string, number>();
     let weekTotal = 0;
+    let weekJoint = 0;
 
     const monthPrefix = `${calendarYear}-${String(calendarMonth + 1).padStart(2, '0')}-`;
 
     for (const log of logs) {
       if (!activeTaskIds.has(log.taskId)) continue;
+      const participants = parseChoreLogParticipants(log);
+      const isInWeek = selectedWeekDateSet.has(log.date);
+      const isInMonth = log.date.startsWith(monthPrefix);
 
-      if (selectedWeekDateSet.has(log.date)) {
+      if (isInWeek) {
         weekTotal += 1;
-        weekCounts.set(log.memberId, (weekCounts.get(log.memberId) || 0) + 1);
+        if (participants.length > 1) weekJoint += 1;
+        for (const p of participants) {
+          weekCounts.set(p.memberId, (weekCounts.get(p.memberId) || 0) + 1);
+        }
       }
-      if (log.date.startsWith(monthPrefix)) {
-        monthCounts.set(log.memberId, (monthCounts.get(log.memberId) || 0) + 1);
+      if (isInMonth) {
+        for (const p of participants) {
+          monthCounts.set(p.memberId, (monthCounts.get(p.memberId) || 0) + 1);
+        }
       }
     }
 
     return {
       weekTotalCount: weekTotal,
+      weekJointCount: weekJoint,
       weekMemberCounts: weekCounts,
       monthMemberCounts: monthCounts
     };
@@ -254,20 +269,79 @@ export const ChoresView: React.FC = () => {
     ? logsByCell.get(buildChoreLogId(activeCell.task.id, activeCell.day.dateKey))
     : undefined;
 
+  const activeCellParticipants: ChoreParticipant[] = useMemo(
+    () => (activeCellLog ? parseChoreLogParticipants(activeCellLog, memberMap) : []),
+    [activeCellLog, memberMap]
+  );
+
+  const openCellPicker = (task: ChoreTask, day: WeekDayInfo) => {
+    setIsCustomJointMode(false);
+    setCustomJointIds([]);
+    setActiveCell({ task, day });
+  };
+
+  const closeCellPicker = () => {
+    setActiveCell(null);
+    setIsCustomJointMode(false);
+    setCustomJointIds([]);
+  };
+
   const handleSelectMemberForCell = async (member: ResolvedChoreMember) => {
     if (!activeCell) return;
-    if (activeCellLog && activeCellLog.memberId === member.id) {
+    if (
+      activeCellParticipants.length === 1 &&
+      activeCellParticipants[0].memberId === member.id
+    ) {
       await clearChoreLog(activeCell.task.id, activeCell.day.dateKey);
     } else {
       await assignChoreLog(activeCell.task.id, activeCell.day.dateKey, member);
     }
-    setActiveCell(null);
+    closeCellPicker();
+  };
+
+  const handleSelectAllMembersJoint = async () => {
+    if (!activeCell || resolvedMembers.length < 2) return;
+    const isAllAlreadySelected =
+      activeCellParticipants.length === resolvedMembers.length &&
+      resolvedMembers.every((m) => activeCellParticipants.some((p) => p.memberId === m.id));
+
+    if (isAllAlreadySelected) {
+      await clearChoreLog(activeCell.task.id, activeCell.day.dateKey);
+    } else {
+      await assignChoreLogMembers(activeCell.task.id, activeCell.day.dateKey, resolvedMembers);
+    }
+    closeCellPicker();
+  };
+
+  const handleToggleCustomJointMode = () => {
+    if (!isCustomJointMode) {
+      const existingIds = activeCellParticipants
+        .map((p) => p.memberId)
+        .filter((id) => memberMap.has(id));
+      setCustomJointIds(existingIds);
+      setIsCustomJointMode(true);
+    } else {
+      setIsCustomJointMode(false);
+    }
+  };
+
+  const handleToggleCustomJointMember = (memberId: string) => {
+    setCustomJointIds((prev) =>
+      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]
+    );
+  };
+
+  const handleConfirmCustomJoint = async () => {
+    if (!activeCell) return;
+    const chosen = resolvedMembers.filter((m) => customJointIds.includes(m.id));
+    await assignChoreLogMembers(activeCell.task.id, activeCell.day.dateKey, chosen);
+    closeCellPicker();
   };
 
   const handleClearActiveCell = async () => {
     if (!activeCell) return;
     await clearChoreLog(activeCell.task.id, activeCell.day.dateKey);
-    setActiveCell(null);
+    closeCellPicker();
   };
 
   // Pointer drag-and-drop handlers for touch & desktop reordering
@@ -362,6 +436,11 @@ export const ChoresView: React.FC = () => {
             Semana <span className="font-bold text-white">{selectedWeekRangeLabel}</span>:{' '}
             <span className="font-extrabold text-white">{weekTotalCount}</span>{' '}
             {weekTotalCount === 1 ? 'feita' : 'feitas'}
+            {weekJointCount > 0 && (
+              <span className="ml-1.5 px-1.5 py-0.5 rounded-md bg-white/15 text-[10px] font-bold text-white">
+                {weekJointCount} {weekJointCount === 1 ? 'juntos' : 'juntos'}
+              </span>
+            )}
           </div>
 
           {resolvedMembers.length > 0 && (
@@ -478,11 +557,11 @@ export const ChoresView: React.FC = () => {
                       const dayLogs = (logsByDate.get(day.dateKey) || []).filter((l) =>
                         activeTaskIds.has(l.taskId)
                       );
-                      // Show up to 4 colored dots for completed chores on this day
-                      const dotColors = dayLogs.slice(0, 4).map((l) => {
-                        const liveMember = memberMap.get(l.memberId);
-                        return liveMember?.color || l.memberColor;
-                      });
+                      // Show up to 4 colored dots across participants who completed chores on this day
+                      const dotColors = dayLogs
+                        .flatMap((l) => parseChoreLogParticipants(l, memberMap))
+                        .slice(0, 4)
+                        .map((p) => p.memberColor);
 
                       return (
                         <div
@@ -765,10 +844,11 @@ export const ChoresView: React.FC = () => {
                     {/* 7 Day Cells */}
                     {selectedWeekDays.map((day) => {
                       const log = logsByCell.get(buildChoreLogId(task.id, day.dateKey));
-                      const liveMember = log ? memberMap.get(log.memberId) : undefined;
-                      const cellColor = liveMember?.color || log?.memberColor;
-                      const cellInitials = liveMember?.initials || log?.memberInitials;
-                      const cellMemberName = liveMember?.name || log?.memberName;
+                      const participants = log
+                        ? parseChoreLogParticipants(log, memberMap)
+                        : [];
+                      const isJoint = participants.length > 1;
+                      const namesLabel = participants.map((p) => p.memberName).join(' + ');
 
                       return (
                         <td
@@ -779,27 +859,62 @@ export const ChoresView: React.FC = () => {
                         >
                           <button
                             type="button"
-                            onClick={() => setActiveCell({ task, day })}
-                            className={`w-8 h-8 sm:w-9 sm:h-9 mx-auto rounded-xl flex items-center justify-center transition-transform active:scale-90 ${
+                            onClick={() => openCellPicker(task, day)}
+                            className={`w-8 h-8 sm:w-9 sm:h-9 mx-auto rounded-xl overflow-hidden flex items-center justify-center transition-transform active:scale-90 ${
                               log
-                                ? 'text-white font-extrabold text-[11px] sm:text-xs tracking-tight shadow-xs'
+                                ? 'text-white font-extrabold tracking-tight shadow-xs'
                                 : day.isToday
                                   ? 'border border-dashed border-emerald-300 dark:border-emerald-700 bg-white/80 dark:bg-slate-800/60 hover:border-emerald-500'
                                   : 'border border-dashed border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 hover:border-emerald-400 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/30'
                             }`}
-                            style={log && cellColor ? { backgroundColor: cellColor } : undefined}
+                            style={
+                              participants.length === 1
+                                ? { backgroundColor: participants[0].memberColor }
+                                : participants.length > 2
+                                  ? {
+                                      background: `linear-gradient(135deg, ${participants
+                                        .map((p) => p.memberColor)
+                                        .join(', ')})`
+                                    }
+                                  : undefined
+                            }
                             title={
                               log
-                                ? `${task.name} (${day.shortLabel} ${day.dayNumber}): ${cellMemberName}`
+                                ? `${task.name} (${day.shortLabel} ${day.dayNumber}): ${
+                                    isJoint ? `Juntos (${namesLabel})` : namesLabel
+                                  }`
                                 : `Marcar ${task.name} em ${day.shortLabel} ${day.dayNumber}`
                             }
                             aria-label={
                               log
-                                ? `${task.name} em ${day.fullLabel}: feito por ${cellMemberName}`
+                                ? `${task.name} em ${day.fullLabel}: feito por ${namesLabel}`
                                 : `Marcar quem fez ${task.name} em ${day.fullLabel}`
                             }
                           >
-                            {log ? cellInitials : null}
+                            {participants.length === 1 ? (
+                              <span className="text-[11px] sm:text-xs leading-none">
+                                {participants[0].memberInitials}
+                              </span>
+                            ) : participants.length === 2 ? (
+                              <span className="w-full h-full flex flex-col">
+                                <span
+                                  className="flex-1 w-full flex items-center justify-center text-[9px] sm:text-[10px] font-extrabold leading-none text-white"
+                                  style={{ backgroundColor: participants[0].memberColor }}
+                                >
+                                  {participants[0].memberInitials}
+                                </span>
+                                <span
+                                  className="flex-1 w-full flex items-center justify-center text-[9px] sm:text-[10px] font-extrabold leading-none text-white border-t border-white/30"
+                                  style={{ backgroundColor: participants[1].memberColor }}
+                                >
+                                  {participants[1].memberInitials}
+                                </span>
+                              </span>
+                            ) : participants.length > 2 ? (
+                              <span className="text-[10px] sm:text-[11px] font-extrabold leading-none drop-shadow-xs">
+                                {participants.length}×
+                              </span>
+                            ) : null}
                           </button>
                         </td>
                       );
@@ -890,7 +1005,7 @@ export const ChoresView: React.FC = () => {
         createPortal(
           <div
             className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-            onClick={() => setActiveCell(null)}
+            onClick={closeCellPicker}
           >
             <div
               className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full max-h-[85dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in zoom-in-95 duration-150"
@@ -912,7 +1027,7 @@ export const ChoresView: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setActiveCell(null)}
+                  onClick={closeCellPicker}
                   className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   <X className="w-5 h-5" />
@@ -920,9 +1035,22 @@ export const ChoresView: React.FC = () => {
               </div>
 
               <div className="p-4 space-y-2.5 overflow-y-auto flex-1">
-                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  Quem fez essa tarefa?
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    {isCustomJointMode
+                      ? 'Selecione quem fez junto:'
+                      : 'Quem fez essa tarefa?'}
+                  </p>
+                  {resolvedMembers.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={handleToggleCustomJointMode}
+                      className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
+                    >
+                      {isCustomJointMode ? 'Voltar (1 toque)' : 'Escolher vários'}
+                    </button>
+                  )}
+                </div>
 
                 {resolvedMembers.length === 0 ? (
                   <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 text-center space-y-3">
@@ -932,7 +1060,7 @@ export const ChoresView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveCell(null);
+                        closeCellPicker();
                         setIsMemberModalOpen(true);
                       }}
                       className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center space-x-1.5"
@@ -941,17 +1069,72 @@ export const ChoresView: React.FC = () => {
                       <span>Cadastrar Pessoas da Casa</span>
                     </button>
                   </div>
+                ) : isCustomJointMode ? (
+                  <div className="space-y-2">
+                    {resolvedMembers.map((member) => {
+                      const isChecked = customJointIds.includes(member.id);
+                      return (
+                        <button
+                          key={member.id}
+                          type="button"
+                          onClick={() => handleToggleCustomJointMember(member.id)}
+                          className={`w-full flex items-center justify-between p-2.5 rounded-2xl border transition-all active:scale-[0.99] ${
+                            isChecked
+                              ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/50'
+                              : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-center space-x-3 min-w-0">
+                            <span
+                              className="w-10 h-10 rounded-xl flex items-center justify-center text-sm font-extrabold text-white shadow-xs shrink-0"
+                              style={{ backgroundColor: member.color }}
+                            >
+                              {member.initials}
+                            </span>
+                            <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                              {member.name}
+                            </span>
+                          </div>
+
+                          <span
+                            className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 border ${
+                              isChecked
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                : 'border-slate-300 dark:border-slate-600'
+                            }`}
+                          >
+                            {isChecked && <Check className="w-3.5 h-3.5" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      onClick={handleConfirmCustomJoint}
+                      disabled={customJointIds.length === 0}
+                      className="w-full py-2.5 mt-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-50 flex items-center justify-center space-x-1.5"
+                    >
+                      <Users className="w-4 h-4" />
+                      <span>
+                        Salvar ({customJointIds.length}{' '}
+                        {customJointIds.length === 1 ? 'pessoa' : 'pessoas'})
+                      </span>
+                    </button>
+                  </div>
                 ) : (
                   <div className="space-y-2">
                     {resolvedMembers.map((member) => {
-                      const isSelected = activeCellLog?.memberId === member.id;
+                      const isSelectedSolo =
+                        activeCellParticipants.length === 1 &&
+                        activeCellParticipants[0].memberId === member.id;
                       return (
                         <button
                           key={member.id}
                           type="button"
                           onClick={() => handleSelectMemberForCell(member)}
                           className={`w-full flex items-center justify-between p-2.5 rounded-2xl border transition-all active:scale-[0.99] ${
-                            isSelected
+                            isSelectedSolo
                               ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/50'
                               : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800'
                           }`}
@@ -967,7 +1150,7 @@ export const ChoresView: React.FC = () => {
                               <span className="text-sm font-bold text-slate-900 dark:text-white block truncate">
                                 {member.name}
                               </span>
-                              {isSelected && (
+                              {isSelectedSolo && (
                                 <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
                                   Marcado • toque novamente para desmarcar
                                 </span>
@@ -975,7 +1158,7 @@ export const ChoresView: React.FC = () => {
                             </div>
                           </div>
 
-                          {isSelected && (
+                          {isSelectedSolo && (
                             <span className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
                               <Check className="w-3.5 h-3.5" />
                             </span>
@@ -983,10 +1166,81 @@ export const ChoresView: React.FC = () => {
                         </button>
                       );
                     })}
+
+                    {/* 1-Tap Joint Action Option ("Os 2 juntos" / "Todos juntos") */}
+                    {resolvedMembers.length >= 2 && (() => {
+                      const isAllSelected =
+                        activeCellParticipants.length === resolvedMembers.length &&
+                        resolvedMembers.every((m) =>
+                          activeCellParticipants.some((p) => p.memberId === m.id)
+                        );
+                      return (
+                        <button
+                          type="button"
+                          onClick={handleSelectAllMembersJoint}
+                          className={`w-full flex items-center justify-between p-2.5 rounded-2xl border transition-all active:scale-[0.99] ${
+                            isAllSelected
+                              ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/50'
+                              : 'border-dashed border-emerald-400/80 dark:border-emerald-700 bg-emerald-50/35 dark:bg-emerald-950/25 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/45'
+                          }`}
+                        >
+                          <div className="flex items-center space-x-3 min-w-0">
+                            {resolvedMembers.length === 2 ? (
+                              <span className="w-10 h-10 rounded-xl overflow-hidden flex flex-col shadow-xs shrink-0">
+                                <span
+                                  className="flex-1 w-full flex items-center justify-center text-[10px] font-extrabold leading-none text-white"
+                                  style={{ backgroundColor: resolvedMembers[0].color }}
+                                >
+                                  {resolvedMembers[0].initials}
+                                </span>
+                                <span
+                                  className="flex-1 w-full flex items-center justify-center text-[10px] font-extrabold leading-none text-white border-t border-white/30"
+                                  style={{ backgroundColor: resolvedMembers[1].color }}
+                                >
+                                  {resolvedMembers[1].initials}
+                                </span>
+                              </span>
+                            ) : (
+                              <span
+                                className="w-10 h-10 rounded-xl flex items-center justify-center text-xs font-extrabold text-white shadow-xs shrink-0"
+                                style={{
+                                  background: `linear-gradient(135deg, ${resolvedMembers
+                                    .map((m) => m.color)
+                                    .join(', ')})`
+                                }}
+                              >
+                                {resolvedMembers.length}×
+                              </span>
+                            )}
+
+                            <div className="text-left min-w-0">
+                              <span className="text-sm font-bold text-slate-900 dark:text-white block truncate">
+                                {resolvedMembers.length === 2
+                                  ? 'Juntos (Os 2)'
+                                  : `Juntos (Todos · ${resolvedMembers.length})`}
+                              </span>
+                              <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 block truncate">
+                                {isAllSelected
+                                  ? 'Ação conjunta marcada • toque para desmarcar'
+                                  : resolvedMembers.map((m) => m.name).join(' + ')}
+                              </span>
+                            </div>
+                          </div>
+
+                          {isAllSelected ? (
+                            <span className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                              <Check className="w-3.5 h-3.5" />
+                            </span>
+                          ) : (
+                            <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mr-1" />
+                          )}
+                        </button>
+                      );
+                    })()}
                   </div>
                 )}
 
-                {activeCellLog && (
+                {activeCellLog && !isCustomJointMode && (
                   <button
                     type="button"
                     onClick={handleClearActiveCell}
